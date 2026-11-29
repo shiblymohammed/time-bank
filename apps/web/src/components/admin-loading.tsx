@@ -1,23 +1,29 @@
-import { Icon } from './icons';
+import { BrandMark } from './icons';
 
 export function AdminLoading({ children }: { children: string }) {
   return (
-    <p className="admin-loading" role="status">
+    <div className="admin-loading" role="status">
       <span className="admin-loading-spinner" aria-hidden="true" />
-      {children}
-    </p>
+      <span>{children}</span>
+    </div>
   );
 }
 
-export function AdminSessionLoading({ theme = 'system' }: { theme?: 'light' | 'dark' | 'system' }) {
+export function AdminSessionLoading({
+  theme = 'system',
+}: {
+  theme?: 'light' | 'dark' | 'system';
+}) {
   return (
     <main className="admin-loader-screen" data-admin-theme={theme}>
-      <div className="admin-loader-card">
-        <div className="admin-login-mark" aria-hidden="true">
-          <Icon name="clock" size={23} />
+      <div className="admin-loader-minimal" role="status" aria-live="polite">
+        <div className="admin-loader-logo">
+          <BrandMark size={36} variant="full" />
         </div>
-        <p className="admin-loader-title">Time Bank</p>
-        <AdminLoading>Checking your session…</AdminLoading>
+        <div className="admin-loader-track" aria-hidden="true">
+          <span className="admin-loader-fill" />
+        </div>
+        <p className="admin-loader-caption">Loading workspace…</p>
       </div>
     </main>
   );

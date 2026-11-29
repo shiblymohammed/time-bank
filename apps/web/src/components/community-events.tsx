@@ -92,23 +92,28 @@ function EventCheckInQr({ path, title }: { path: string; title: string }) {
   if (!qr) return <p role="status">Loading the check-in QR…</p>;
   const src = `data:image/svg+xml,${encodeURIComponent(qr.qrSvg)}`;
   return (
-    <div className="stack community-event-qr">
-      {/* eslint-disable-next-line @next/next/no-img-element -- The QR is an inline SVG data URL. */}
-      <img src={src} width={240} height={240} alt={`Check-in QR code for ${title}`} />
-      <p className="help-text">
-        Show this at {qr.venue}. Members open Community events in the app, tap “Scan QR to join” and
-        scan it. They must be within {qr.radiusMeters} m of the check-in point, and it only works
-        while the event is running. Keep it for the event: anyone who has it can try to check in.
-      </p>
-      <p>
-        <a href={src} download="event-check-in-qr.svg">
-          Download printable QR
-        </a>
-      </p>
-      <details>
-        <summary>Camera not working? Show the code</summary>
-        <code style={{ overflowWrap: 'anywhere' }}>{qr.code}</code>
-      </details>
+    <div className="cu-qr-panel">
+      <div className="cu-qr-frame">
+        {/* eslint-disable-next-line @next/next/no-img-element -- The QR is an inline SVG data URL. */}
+        <img src={src} width={180} height={180} alt={`Check-in QR code for ${title}`} />
+      </div>
+      <div className="cu-qr-copy">
+        <strong>Venue Check-In QR · {qr.venue}</strong>
+        <p>
+          Display this QR at the venue while the event is running. Members open{' '}
+          <strong>Community Events</strong> in the app and scan within{' '}
+          <strong>{qr.radiusMeters} m</strong> of the check-in point.
+        </p>
+        <div className="cu-action-row">
+          <a href={src} download="event-check-in-qr.svg" className="btn btn-primary btn-sm">
+            Download printable QR
+          </a>
+        </div>
+        <details className="cu-qr-fallback">
+          <summary>Camera not working? Show manual check-in code</summary>
+          <code className="sc-code-tag">{qr.code}</code>
+        </details>
+      </div>
     </div>
   );
 }
@@ -194,126 +199,209 @@ function EventAttendance({ path, onChanged }: { path: string; onChanged: () => v
 
   if (loadError)
     return (
-      <p role="alert" className="error-message">
-        {loadError}
-      </p>
+      <div className="ih-banner is-error" role="alert">
+        <Icon name="complaints" size={16} />
+        <span>{loadError}</span>
+      </div>
     );
-  if (!roster) return <p role="status">Loading attendees…</p>;
-  if (!roster.items.length) return <p>Nobody signed up for this event.</p>;
+  if (!roster) return <p className="help-text" role="status">Loading event roster…</p>;
+  if (!roster.items.length)
+    return (
+      <div className="cu-empty-inline">
+        <span className="cu-empty-badge is-emerald" aria-hidden="true">
+          <Icon name="users" size={18} />
+        </span>
+        <div>
+          <strong>No sign-ups recorded for this event</strong>
+          <p>Nobody signed up before this event ended.</p>
+        </div>
+      </div>
+    );
   const checkedIn = roster.items.filter((person) => person.checkedInAt).length;
   const waiting = roster.items.filter(
     (person) => person.checkedInAt && !person.confirmedAt && person.limitMinutes > 0,
   ).length;
   return (
-    <div className="stack community-event-attendance">
-      <p className="help-text">
-        {roster.usesCheckIn
-          ? `${checkedIn} of ${roster.items.length} signed-up members checked in within ${roster.checkInRadiusMeters} m. Each person can be paid from their check-in until the event ended, at 1 credit per hour. Approval is final and pays once.`
-          : `Confirm each person who attended. They earn 1 credit per hour, up to ${roster.durationMinutes} minutes. A confirmation is final and pays once.`}
-      </p>
-      {roster.usesCheckIn && waiting > 0 && (
-        <div className="action-row">
-          <label className="community-event-field">
-            Cap everyone at (minutes, optional)
-            <input
-              className="form-input"
-              type="number"
-              min={1}
-              max={1440}
-              value={cap}
+    <div className="cu-att-panel">
+      <div className="cu-att-head">
+        <div className="cu-att-intro">
+          <span className="cu-head-icon is-blue" aria-hidden="true">
+            <Icon name="users" size={17} />
+          </span>
+          <div>
+            <strong>Attendance &amp; Credit Roster</strong>
+            <p>
+              {roster.usesCheckIn
+                ? `${checkedIn} of ${roster.items.length} signed-up members checked in within ${roster.checkInRadiusMeters} m. Rate: 1 credit / hour (final once approved).`
+                : `Confirm each attendee (1 credit / hour, up to ${roster.durationMinutes} mins; final once approved).`}
+            </p>
+          </div>
+        </div>
+
+        {roster.usesCheckIn && waiting > 0 && (
+          <div className="cu-att-bulk">
+            <label className="cu-att-cap">
+              <span>Cap mins (optional)</span>
+              <input
+                className="form-input"
+                type="number"
+                min={1}
+                max={1440}
+                placeholder="Max"
+                value={cap}
+                disabled={saving !== null}
+                onChange={(event) => setCap(event.target.value)}
+              />
+            </label>
+            <button
+              className="btn btn-primary btn-sm"
+              type="button"
               disabled={saving !== null}
-              onChange={(event) => setCap(event.target.value)}
-            />
-          </label>
-          <button
-            className="btn btn-primary"
-            type="button"
-            disabled={saving !== null}
-            onClick={() => void confirmAll()}
-          >
-            {saving === 'all' ? 'Approving…' : `Approve all ${waiting} checked-in`}
-          </button>
+              onClick={() => void confirmAll()}
+            >
+              <Icon name="check" size={14} />{' '}
+              {saving === 'all' ? 'Approving…' : `Approve all ${waiting} checked-in`}
+            </button>
+          </div>
+        )}
+      </div>
+
+      {allNotice && (
+        <div className="ih-banner is-success" role="status">
+          <Icon name="check" size={16} />
+          <span>{allNotice}</span>
         </div>
       )}
-      {allNotice && (
-        <p role="status" className="success-message">
-          {allNotice}
-        </p>
-      )}
       {allError && (
-        <p role="alert" className="error-message">
-          {allError}
-        </p>
+        <div className="ih-banner is-error" role="alert">
+          <Icon name="complaints" size={16} />
+          <span>{allError}</span>
+        </div>
       )}
-      <table className="data-table">
-        <thead>
-          <tr>
-            <th scope="col">Member</th>
-            {roster.usesCheckIn && <th scope="col">Check-in</th>}
-            <th scope="col">Minutes attended</th>
-            <th scope="col">Credits</th>
-          </tr>
-        </thead>
-        <tbody>
-          {roster.items.map((person) => (
-            <tr key={person.membershipId}>
-              <td>
-                {person.name}
-                {person.membershipNumber && (
-                  <span className="help-text"> · {person.membershipNumber}</span>
-                )}
-              </td>
+
+      <div className="cu-att-table-wrap">
+        <table className="custom-table cu-att-table">
+          <thead>
+            <tr>
+              <th scope="col" style={{ width: roster.usesCheckIn ? '32%' : '42%' }}>
+                Member
+              </th>
               {roster.usesCheckIn && (
-                <td>
-                  {person.checkedInAt
-                    ? `${new Date(person.checkedInAt).toLocaleTimeString()} · ${person.checkInDistanceMeters} m away`
-                    : 'Did not check in'}
-                </td>
+                <th scope="col" style={{ width: '24%' }}>
+                  On-Site Check-In
+                </th>
               )}
-              <td>
-                {person.confirmedAt ? (
-                  `${person.attendedMinutes} minutes`
-                ) : person.limitMinutes < 1 ? (
-                  <span className="help-text">Cannot be paid</span>
-                ) : (
-                  <div className="action-row">
-                    <input
-                      className="form-input"
-                      type="number"
-                      min={1}
-                      max={person.limitMinutes}
-                      aria-label={`Minutes ${person.name} attended, up to ${person.limitMinutes}`}
-                      value={minutes[person.membershipId] ?? ''}
-                      disabled={saving !== null}
-                      onChange={(event) =>
-                        setMinutes({ ...minutes, [person.membershipId]: event.target.value })
-                      }
-                    />
-                    <button
-                      className="btn btn-primary"
-                      type="button"
-                      disabled={saving !== null || !minutes[person.membershipId]}
-                      onClick={() => void confirm(person)}
-                    >
-                      {saving === person.membershipId ? 'Confirming…' : 'Confirm attended'}
-                    </button>
-                  </div>
-                )}
-                {rowError[person.membershipId] && (
-                  <p role="alert" className="error-message">
-                    {rowError[person.membershipId]}
-                  </p>
-                )}
-              </td>
-              <td>
-                {person.confirmedAt
-                  ? `${person.creditsEarned ?? 0} ${person.creditsHeld ? '(held)' : 'paid'}`
-                  : 'Not confirmed'}
-              </td>
+              <th scope="col" style={{ width: '26%' }}>
+                Minutes Attended
+              </th>
+              <th scope="col" style={{ width: '18%', textAlign: 'right' }}>
+                Credits
+              </th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {roster.items.map((person) => {
+              const didCheckIn = Boolean(person.checkedInAt);
+              const isConfirmed = Boolean(person.confirmedAt);
+              return (
+                <tr key={person.membershipId}>
+                  <td>
+                    <div className="mbr-identity">
+                      <div
+                        className={`mbr-avatar ${isConfirmed ? 'is-approved' : didCheckIn ? 'is-pending' : 'is-muted'}`}
+                        aria-hidden="true"
+                      >
+                        {(person.name || 'M')[0]?.toUpperCase()}
+                      </div>
+                      <div className="mbr-identity-copy">
+                        <strong>{person.name}</strong>
+                        {person.membershipNumber && (
+                          <code className="sc-code-tag">{person.membershipNumber}</code>
+                        )}
+                      </div>
+                    </div>
+                  </td>
+
+                  {roster.usesCheckIn && (
+                    <td>
+                      {person.checkedInAt ? (
+                        <div className="mbr-ward-cell">
+                          <span className="mbr-noc-chip is-open">
+                            <i aria-hidden="true" />
+                            {new Date(person.checkedInAt).toLocaleTimeString('en-IN', {
+                              timeStyle: 'short',
+                            })}
+                          </span>
+                          <small className="help-text">
+                            {person.checkInDistanceMeters} m from venue
+                          </small>
+                        </div>
+                      ) : (
+                        <span className="mbr-noc-chip">
+                          <i aria-hidden="true" /> Did not check in
+                        </span>
+                      )}
+                    </td>
+                  )}
+
+                  <td>
+                    {person.confirmedAt ? (
+                      <span className="sc-spec-chip is-open">
+                        <Icon name="clock" size={12} /> {person.attendedMinutes} mins
+                      </span>
+                    ) : person.limitMinutes < 1 ? (
+                      <span className="mbr-unassigned">Cannot be paid</span>
+                    ) : (
+                      <div className="cu-att-inline-confirm">
+                        <input
+                          className="form-input cu-att-min-input"
+                          type="number"
+                          min={1}
+                          max={person.limitMinutes}
+                          aria-label={`Minutes ${person.name} attended, up to ${person.limitMinutes}`}
+                          value={minutes[person.membershipId] ?? ''}
+                          disabled={saving !== null}
+                          onChange={(event) =>
+                            setMinutes({ ...minutes, [person.membershipId]: event.target.value })
+                          }
+                        />
+                        <button
+                          className="btn btn-primary btn-sm"
+                          type="button"
+                          disabled={saving !== null || !minutes[person.membershipId]}
+                          onClick={() => void confirm(person)}
+                        >
+                          {saving === person.membershipId ? 'Saving…' : 'Confirm'}
+                        </button>
+                      </div>
+                    )}
+                    {rowError[person.membershipId] && (
+                      <p role="alert" className="error-message" style={{ marginTop: '6px' }}>
+                        {rowError[person.membershipId]}
+                      </p>
+                    )}
+                  </td>
+
+                  <td style={{ textAlign: 'right' }}>
+                    {person.confirmedAt ? (
+                      <span
+                        className={`sc-status-pill ${person.creditsHeld ? 'is-paused' : 'is-active'}`}
+                      >
+                        <i aria-hidden="true" /> {person.creditsEarned ?? 0} hrs{' '}
+                        {person.creditsHeld ? '(held)' : 'paid'}
+                      </span>
+                    ) : (
+                      <span className="sc-status-pill is-draft">
+                        <i aria-hidden="true" /> Not confirmed
+                      </span>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
@@ -321,9 +409,15 @@ function EventAttendance({ path, onChanged }: { path: string; onChanged: () => v
 export function CommunityEvents({
   organizationId,
   revision,
+  composerOpen = false,
+  onComposerChange,
+  onCountChange,
 }: {
   organizationId: string;
   revision: number;
+  composerOpen?: boolean;
+  onComposerChange?: (open: boolean) => void;
+  onCountChange?: (count: number) => void;
 }) {
   const path = `/organizations/${organizationId}/community/events`;
   const [fields, setFields] = useState(emptyEvent);
@@ -346,9 +440,23 @@ export function CommunityEvents({
   const [photo, setPhoto] = useState<File | null>(null);
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
   const [photoProblem, setPhotoProblem] = useState('');
+  const [eventFilter, setEventFilter] = useState<'ALL' | 'UPCOMING' | 'LIVE' | 'PAST' | 'CANCELLED'>('ALL');
   const photoInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => setTimezone(Intl.DateTimeFormat().resolvedOptions().timeZone), []);
+  useEffect(() => {
+    if (!composerOpen) return;
+    const prev = document.body.style.overflow;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy) onComposerChange?.(false);
+    };
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prev;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [composerOpen, busy, onComposerChange]);
   useEffect(() => {
     if (!photo) {
       setPhotoPreview(null);
@@ -370,14 +478,17 @@ export function CommunityEvents({
     )
       .then((page) => {
         if (controller.signal.aborted) return;
-        setEvents((current) =>
-          offset === 0
-            ? page.items
-            : [
-                ...current,
-                ...page.items.filter((item) => !current.some((event) => event.id === item.id)),
-              ],
-        );
+        setEvents((current) => {
+          const updated =
+            offset === 0
+              ? page.items
+              : [
+                  ...current,
+                  ...page.items.filter((item) => !current.some((event) => event.id === item.id)),
+                ];
+          onCountChange?.(updated.filter((ev) => !ev.cancelled_at && Date.parse(ev.ends_at) > Date.now()).length);
+          return updated;
+        });
         setNext(page.nextOffset);
       })
       .catch((error: unknown) => {
@@ -388,7 +499,7 @@ export function CommunityEvents({
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [path, revision, offset, refresh]);
+  }, [path, revision, offset, refresh, onCountChange]);
 
   function reload() {
     setOffset(0);
@@ -472,6 +583,7 @@ export function CommunityEvents({
       setPublishAttempt(null);
       // The QR code is the first thing the organiser needs once the event exists.
       if (earnsCredits) setQrId(id);
+      onComposerChange?.(false);
       setNotice(
         earnsCredits
           ? 'Event published. Show its check-in QR code at the venue. Members earn credits once you approve their attendance.'
@@ -480,398 +592,664 @@ export function CommunityEvents({
     });
   }
 
+  const now = Date.now();
+  const getEventState = (ev: CommunityEvent): 'CANCELLED' | 'UPCOMING' | 'LIVE' | 'PAST' => {
+    if (ev.cancelled_at) return 'CANCELLED';
+    if (Date.parse(ev.starts_at) > now) return 'UPCOMING';
+    if (Date.parse(ev.ends_at) > now) return 'LIVE';
+    return 'PAST';
+  };
+  const filteredEvents = events.filter((ev) =>
+    eventFilter === 'ALL' ? true : getEventState(ev) === eventFilter,
+  );
+  const upcomingCount = events.filter((ev) => getEventState(ev) === 'UPCOMING').length;
+  const liveCount = events.filter((ev) => getEventState(ev) === 'LIVE').length;
+  const pastCount = events.filter((ev) => getEventState(ev) === 'PAST').length;
+  const cancelledCount = events.filter((ev) => getEventState(ev) === 'CANCELLED').length;
+
   return (
-    <section className="glass-panel stack community-feature-card" aria-busy={busy || loading}>
-      <div className="community-card-heading">
-        <div>
-          <span className="community-section-kicker">COMMUNITY CALENDAR</span>
-          <h2>Community events</h2>
-          <p>Publish local events and manage member sign-ups.</p>
+    <div className="cu-events-shell" aria-busy={busy || loading}>
+      {notice && (
+        <div className="ih-banner is-success" role="status">
+          <Icon name="check" size={16} />
+          <span>{notice}</span>
         </div>
-      </div>
-      <form className="community-event-form" onSubmit={publish}>
-        <div className="community-subsection-heading">
-          <h3>Publish an event</h3>
-          <p>Members in this organization can view the event and sign up.</p>
+      )}
+      {actionError && !composerOpen && (
+        <div className="ih-banner is-error" role="alert">
+          <Icon name="complaints" size={16} />
+          <span>{actionError}</span>
         </div>
-        {(
-          [
-            ['title', 'Event title', 'text', 120],
-            ['venue', 'Venue or meeting point', 'text', 200],
-            ['startsAt', 'Starts', 'datetime-local'],
-            ['endsAt', 'Ends', 'datetime-local'],
-            ['capacity', 'Capacity (optional)', 'number'],
-          ] as const
-        ).map(([key, label, type, maxLength]) => (
-          <label className="community-event-field" key={key}>
-            {label}
-            <input
-              className="form-input"
-              type={type}
-              required={key !== 'capacity'}
-              maxLength={maxLength}
-              min={key === 'capacity' ? 1 : undefined}
-              max={key === 'capacity' ? 10000 : undefined}
-              value={fields[key]}
-              disabled={busy}
-              onChange={(event) => setFields({ ...fields, [key]: event.target.value })}
-            />
-          </label>
-        ))}
-        {timezone && (
-          <p className="help-text community-event-timezone">
-            Times use your browser’s time zone ({timezone}).
-          </p>
-        )}
-        <label className="community-event-field community-event-description">
-          Description
-          <textarea
-            className="form-input"
-            required
-            maxLength={2000}
-            rows={3}
-            value={fields.description}
-            disabled={busy}
-            onChange={(event) => setFields({ ...fields, description: event.target.value })}
-          />
-        </label>
-        <div className="community-event-field community-event-photo-field">
-          <span className="community-field-label">Event image (optional)</span>
-          <label className={`community-upload-dropzone ${photo ? 'has-file' : ''}`}>
-            <input
-              ref={photoInput}
-              className="community-file-input"
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              aria-label="Event image"
-              disabled={busy}
-              onChange={(change) => {
-                const selected = change.currentTarget.files?.[0] ?? null;
-                if (selected && !PHOTO_TYPES.includes(selected.type)) {
-                  setPhotoProblem('Choose a JPEG, PNG or WebP image.');
-                  change.currentTarget.value = '';
-                  return;
-                }
-                if (selected && selected.size > PHOTO_MAX_BYTES) {
-                  setPhotoProblem('The image must be 5 MB or smaller.');
-                  change.currentTarget.value = '';
-                  return;
-                }
-                setPhotoProblem('');
-                setPhoto(selected);
-              }}
-            />
-            <span className="community-upload-icon" aria-hidden="true">
-              <Icon name="plus" size={18} />
-            </span>
-            <span className="community-upload-copy">
-              <strong>{photo?.name ?? 'Choose an image for this event'}</strong>
-              <small>JPEG, PNG or WebP · Up to 5 MB · Shown to members with the event</small>
-            </span>
-            <span className="community-upload-action">Browse files</span>
-          </label>
-          {photoProblem && (
-            <p className="error-message" role="alert">
-              {photoProblem}
-            </p>
-          )}
-          {photoPreview && (
-            <div className="community-announcement-photo-preview">
-              {/* eslint-disable-next-line @next/next/no-img-element -- Local object URL previews an unsubmitted image. */}
-              <img src={photoPreview} alt="Event image preview" />
+      )}
+
+      {/* Event Filter Bar */}
+      <div className="na-card sc-filter-card">
+        <div className="cu-events-toolbar">
+          <div className="sc-proposal-pills" role="group" aria-label="Filter community events">
+            <button
+              type="button"
+              className="sc-cat-pill"
+              aria-pressed={eventFilter === 'ALL'}
+              onClick={() => setEventFilter('ALL')}
+            >
+              All events <span>{events.length}</span>
+            </button>
+            <button
+              type="button"
+              className="sc-cat-pill"
+              aria-pressed={eventFilter === 'UPCOMING'}
+              onClick={() => setEventFilter('UPCOMING')}
+            >
+              Upcoming <span>{upcomingCount}</span>
+            </button>
+            <button
+              type="button"
+              className="sc-cat-pill"
+              aria-pressed={eventFilter === 'LIVE'}
+              onClick={() => setEventFilter('LIVE')}
+            >
+              In progress <span>{liveCount}</span>
+            </button>
+            <button
+              type="button"
+              className="sc-cat-pill"
+              aria-pressed={eventFilter === 'PAST'}
+              onClick={() => setEventFilter('PAST')}
+            >
+              Completed <span>{pastCount}</span>
+            </button>
+            {cancelledCount > 0 && (
               <button
                 type="button"
-                className="btn btn-secondary"
-                disabled={busy}
-                onClick={() => {
-                  setPhoto(null);
-                  if (photoInput.current) photoInput.current.value = '';
-                }}
+                className="sc-cat-pill"
+                aria-pressed={eventFilter === 'CANCELLED'}
+                onClick={() => setEventFilter('CANCELLED')}
               >
-                Remove image
+                Cancelled <span>{cancelledCount}</span>
               </button>
-            </div>
-          )}
-        </div>
-        <label className="community-event-field community-event-credits">
-          <input
-            type="checkbox"
-            checked={earnsCredits}
-            disabled={busy}
-            onChange={(event) => setEarnsCredits(event.target.checked)}
-          />{' '}
-          Members earn time credits for attending (1 credit per hour, after you confirm attendance)
-        </label>
-        {earnsCredits && (
-          <fieldset className="community-event-location">
-            <legend>Check-in location</legend>
-            <p className="help-text">
-              Members scan the event’s QR code at this spot while the event is running, and their
-              phone must be within the range. Only people who check in can be paid. The QR code
-              appears here once the event is published.
-            </p>
-            {(
-              [
-                ['latitude', 'Latitude', -90, 90, 'any'],
-                ['longitude', 'Longitude', -180, 180, 'any'],
-                ['radius', 'Check-in range (metres)', 50, 1000, '10'],
-              ] as const
-            ).map(([key, label, min, max, step]) => (
-              <label className="community-event-field" key={key}>
-                {label}
-                <input
-                  className="form-input"
-                  type="number"
-                  required
-                  min={min}
-                  max={max}
-                  step={step}
-                  value={fields[key]}
-                  disabled={busy}
-                  onChange={(event) => setFields({ ...fields, [key]: event.target.value })}
-                />
-              </label>
-            ))}
-            <div className="action-row">
-              <button
-                className="btn btn-secondary"
-                type="button"
-                disabled={busy || typeof navigator === 'undefined' || !navigator.geolocation}
-                onClick={() =>
-                  navigator.geolocation.getCurrentPosition(
-                    (position) =>
-                      setFields((current) => ({
-                        ...current,
-                        latitude: position.coords.latitude.toFixed(6),
-                        longitude: position.coords.longitude.toFixed(6),
-                      })),
-                    () => setActionError('Could not read this device’s location.'),
-                    { enableHighAccuracy: true, timeout: 15000 },
-                  )
-                }
-              >
-                Use my current location
-              </button>
-              {fields.latitude && fields.longitude && (
-                <a
-                  className="btn btn-secondary"
-                  target="_blank"
-                  rel="noreferrer"
-                  href={`https://www.google.com/maps?q=${encodeURIComponent(fields.latitude)},${encodeURIComponent(fields.longitude)}`}
-                >
-                  Check on map ↗
-                </a>
-              )}
-            </div>
-          </fieldset>
-        )}
-        <div className="community-event-submit">
-          <button className="btn btn-primary" type="submit" disabled={busy}>
-            Publish event
+            )}
+          </div>
+
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={loading || busy}
+            onClick={reload}
+          >
+            <Icon name="refresh" size={14} /> Refresh
           </button>
         </div>
-      </form>
-      {notice && (
-        <p role="status" className="success-message">
-          {notice}
-        </p>
-      )}
-      {actionError && (
-        <p role="alert" className="error-message">
-          {actionError}
-        </p>
-      )}
-      <div className="community-subsection-heading community-event-list-heading">
-        <div>
-          <h3>Published and past events</h3>
-          <p>Review event details, sign-ups, and cancellations.</p>
-        </div>
-        <button className="btn btn-secondary" disabled={loading || busy} onClick={reload}>
-          Refresh events
-        </button>
       </div>
-      {loading && <p role="status">Loading events…</p>}
-      {loadError && (
-        <p role="alert" className="error-message">
-          {loadError}
-        </p>
+
+      {loading && (
+        <div className="na-loading-card" role="status">
+          <Icon name="refresh" size={18} />
+          <span>Loading community events…</span>
+        </div>
       )}
-      {!loading && !loadError && !events.length && <p>No events have been published.</p>}
-      {events.map((event) => (
-        <article key={event.id} className="stack community-event-card">
-          <div className="community-event-card-heading">
-            <h4>{event.title}</h4>
-            <span className={`community-event-status ${event.cancelled_at ? 'cancelled' : ''}`}>
-              {event.cancelled_at
-                ? 'Cancelled'
-                : Date.parse(event.starts_at) > Date.now()
-                  ? 'Upcoming'
-                  : Date.parse(event.ends_at) > Date.now()
-                    ? 'In progress'
-                    : 'Completed'}
-            </span>
+
+      {loadError && (
+        <div className="ih-banner is-error" role="alert">
+          <Icon name="complaints" size={16} />
+          <span>{loadError}</span>
+        </div>
+      )}
+
+      {!loading && !loadError && filteredEvents.length === 0 && (
+        <div className="na-card na-all-clear">
+          <span className="na-clear-badge" aria-hidden="true">
+            <Icon name="calendar" size={22} />
+          </span>
+          <strong>
+            {eventFilter === 'ALL'
+              ? 'No community events scheduled yet'
+              : 'No events match this status filter'}
+          </strong>
+          <p>
+            {eventFilter === 'ALL'
+              ? 'Organize clean-up drives, skill workshops, or neighbourhood meetups — with optional QR check-in for volunteer time credits.'
+              : 'Try switching back to All events to view the full event calendar.'}
+          </p>
+          <div className="na-clear-actions">
+            {eventFilter !== 'ALL' ? (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setEventFilter('ALL')}
+              >
+                Show all events
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  setActionError('');
+                  onComposerChange?.(true);
+                }}
+              >
+                <Icon name="plus" size={15} /> Create community event
+              </button>
+            )}
           </div>
-          {event.photo_version && (
-            <a
-              href={`/api/backend${path}/${event.id}/photo?v=${event.photo_version}`}
-              target="_blank"
-              rel="noreferrer"
-              className="community-event-photo-link"
-              aria-label={`Open the image for ${event.title}`}
-            >
-              {/* eslint-disable-next-line @next/next/no-img-element -- The image comes from the member-authenticated event photo route. */}
-              <img
-                className="community-event-photo"
-                src={`/api/backend${path}/${event.id}/photo?v=${event.photo_version}`}
-                alt={`Image for ${event.title}`}
-                loading="lazy"
-              />
-            </a>
-          )}
-          <p className="community-event-meta">
-            <span>{event.venue}</span>
-            <span>
-              {new Date(event.starts_at).toLocaleString()} –{' '}
-              {new Date(event.ends_at).toLocaleString()}
-            </span>
-          </p>
-          <p
-            className="community-event-description"
-            style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
-          >
-            {event.description}
-          </p>
-          <p className="help-text community-event-attendees">
-            {event.attendees}
-            {event.capacity !== null ? ` / ${event.capacity}` : ''} signed up
-            {event.earns_credits &&
-              ` · Earns credits · ${event.checked_in_attendees ?? 0} checked in · ${event.confirmed_attendees} approved`}
-          </p>
-          {event.earns_credits &&
-            event.latitude != null &&
-            !event.cancelled_at &&
-            Date.parse(event.ends_at) > Date.now() &&
-            (qrId === event.id ? (
-              <>
-                <EventCheckInQr path={`${path}/${event.id}`} title={event.title} />
-                <div>
-                  <button className="btn btn-secondary" type="button" onClick={() => setQrId(null)}>
-                    Hide check-in QR
-                  </button>
-                </div>
-              </>
-            ) : (
-              <div>
-                <button
-                  className="btn btn-primary"
-                  type="button"
-                  disabled={busy}
-                  onClick={() => setQrId(event.id)}
-                >
-                  Show check-in QR
-                </button>
-              </div>
-            ))}{' '}
-          {event.earns_credits &&
-            !event.cancelled_at &&
-            Date.parse(event.ends_at) <= Date.now() &&
-            (attendanceId === event.id ? (
-              <>
-                <EventAttendance path={`${path}/${event.id}`} onChanged={reload} />
-                <div>
-                  <button
-                    className="btn btn-secondary"
-                    type="button"
-                    onClick={() => setAttendanceId(null)}
+        </div>
+      )}
+
+      {filteredEvents.length > 0 && (
+        <div className="cu-events-list">
+          {filteredEvents.map((event) => {
+            const state = getEventState(event);
+            const statusTone =
+              state === 'LIVE'
+                ? 'is-active'
+                : state === 'UPCOMING'
+                  ? 'is-paused'
+                  : state === 'CANCELLED'
+                    ? 'is-inactive'
+                    : 'is-draft';
+            const statusLabel =
+              state === 'LIVE'
+                ? 'In progress'
+                : state === 'UPCOMING'
+                  ? 'Upcoming'
+                  : state === 'CANCELLED'
+                    ? 'Cancelled'
+                    : 'Completed';
+
+            return (
+              <article key={event.id} className="na-card cu-event-item">
+                {event.photo_version && (
+                  <a
+                    href={`/api/backend${path}/${event.id}/photo?v=${event.photo_version}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="cu-event-cover"
+                    aria-label={`Open image for ${event.title}`}
                   >
-                    Close attendance
-                  </button>
+                    {/* eslint-disable-next-line @next/next/no-img-element -- Authenticated event photo route. */}
+                    <img
+                      src={`/api/backend${path}/${event.id}/photo?v=${event.photo_version}`}
+                      alt={event.title}
+                      loading="lazy"
+                    />
+                  </a>
+                )}
+
+                <div className="cu-event-content">
+                  <div className="cu-event-top">
+                    <div>
+                      <h3>{event.title}</h3>
+                      <div className="cu-event-meta-row">
+                        <span>
+                          <Icon name="mapPin" size={13} /> {event.venue}
+                        </span>
+                        <span>
+                          <Icon name="calendar" size={13} />{' '}
+                          {new Date(event.starts_at).toLocaleString('en-IN', {
+                            dateStyle: 'medium',
+                            timeStyle: 'short',
+                          })}{' '}
+                          –{' '}
+                          {new Date(event.ends_at).toLocaleString('en-IN', {
+                            dateStyle: 'medium',
+                            timeStyle: 'short',
+                          })}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="cu-event-badges">
+                      {event.earns_credits && (
+                        <span className="sc-spec-chip is-skill">
+                          <Icon name="clock" size={12} /> Earns credits
+                        </span>
+                      )}
+                      <span className={`sc-status-pill ${statusTone}`}>
+                        <i aria-hidden="true" /> {statusLabel}
+                      </span>
+                    </div>
+                  </div>
+
+                  <p className="cu-post-copy">{event.description}</p>
+
+                  <div className="cu-event-stats-strip">
+                    <span className="sc-spec-chip">
+                      <Icon name="users" size={13} />
+                      {event.attendees}
+                      {event.capacity !== null ? ` / ${event.capacity}` : ''} signed up
+                    </span>
+                    {event.earns_credits && (
+                      <>
+                        <span className="sc-spec-chip">
+                          {event.checked_in_attendees ?? 0} checked in
+                        </span>
+                        <span className="sc-spec-chip is-open">
+                          {event.confirmed_attendees} approved
+                        </span>
+                      </>
+                    )}
+                  </div>
+
+                  {event.cancelled_at && (
+                    <div className="mbr-rejection-callout">
+                      <strong>Cancelled:</strong> {event.cancellation_reason || 'Event cancelled.'}
+                    </div>
+                  )}
+
+                  {qrId === event.id && (
+                    <div className="cu-event-expand">
+                      <EventCheckInQr path={`${path}/${event.id}`} title={event.title} />
+                    </div>
+                  )}
+
+                  {attendanceId === event.id && (
+                    <div className="cu-event-expand">
+                      <EventAttendance path={`${path}/${event.id}`} onChanged={reload} />
+                    </div>
+                  )}
+
+                  {cancelId === event.id && !event.cancelled_at && (
+                    <form
+                      className="cu-decision-box"
+                      onSubmit={(submission) => {
+                        submission.preventDefault();
+                        void run(async () => {
+                          await backend(`${path}/${event.id}/cancel`, 'POST', {
+                            reason: reason.trim(),
+                          });
+                          setCancelId(null);
+                          setNotice(
+                            'Event cancelled. Signed-up members can see the reason in My events.',
+                          );
+                        });
+                      }}
+                    >
+                      <div className="cu-field-stack">
+                        <label htmlFor={`cancel-reason-${event.id}`}>
+                          Cancellation reason visible to signed-up members
+                        </label>
+                        <textarea
+                          id={`cancel-reason-${event.id}`}
+                          className="form-input"
+                          required
+                          rows={3}
+                          maxLength={500}
+                          placeholder="Explain why this event is being cancelled…"
+                          value={reason}
+                          disabled={busy}
+                          onChange={(change) => setReason(change.target.value)}
+                        />
+                      </div>
+                      <div className="cu-action-row">
+                        <button
+                          className="btn btn-danger btn-sm"
+                          type="submit"
+                          disabled={busy || !reason.trim()}
+                        >
+                          Confirm cancellation
+                        </button>
+                        <button
+                          className="btn btn-secondary btn-sm"
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setCancelId(null)}
+                        >
+                          Keep event
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {!event.cancelled_at && cancelId !== event.id && (
+                    <div className="cu-event-actions">
+                      {event.earns_credits &&
+                        event.latitude != null &&
+                        Date.parse(event.ends_at) > Date.now() && (
+                          <button
+                            type="button"
+                            className={`btn btn-sm ${qrId === event.id ? 'btn-secondary' : 'btn-primary'}`}
+                            disabled={busy}
+                            onClick={() => setQrId(qrId === event.id ? null : event.id)}
+                          >
+                            {qrId === event.id ? 'Hide check-in QR' : 'Show check-in QR'}
+                          </button>
+                        )}
+
+                      {event.earns_credits && Date.parse(event.ends_at) <= Date.now() && (
+                        <button
+                          type="button"
+                          className={`btn btn-sm ${attendanceId === event.id ? 'btn-secondary' : 'btn-primary'}`}
+                          disabled={busy}
+                          onClick={() =>
+                            setAttendanceId(attendanceId === event.id ? null : event.id)
+                          }
+                        >
+                          {attendanceId === event.id
+                            ? 'Close attendance'
+                            : 'Review & approve attendance'}
+                        </button>
+                      )}
+
+                      {Date.parse(event.ends_at) > Date.now() && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm sc-deactivate-btn"
+                          disabled={busy}
+                          onClick={() => {
+                            setCancelId(event.id);
+                            setReason('');
+                            setActionError('');
+                          }}
+                        >
+                          Cancel event
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
-              </>
-            ) : (
-              <div>
-                <button
-                  className="btn btn-primary"
-                  type="button"
-                  disabled={busy}
-                  onClick={() => setAttendanceId(event.id)}
-                >
-                  Review and approve attendance
-                </button>
-              </div>
-            ))}
-          {event.cancelled_at ? (
-            <p>Cancelled. {event.cancellation_reason}</p>
-          ) : cancelId === event.id ? (
-            <form
-              className="stack"
-              onSubmit={(submission) => {
-                submission.preventDefault();
-                void run(async () => {
-                  await backend(`${path}/${event.id}/cancel`, 'POST', { reason: reason.trim() });
-                  setCancelId(null);
-                  setNotice('Event cancelled. Signed-up members can see the reason in My events.');
-                });
-              }}
-            >
-              <label>
-                Reason visible to signed-up members
-                <textarea
-                  className="form-input"
-                  required
-                  maxLength={500}
-                  value={reason}
-                  disabled={busy}
-                  onChange={(change) => setReason(change.target.value)}
-                />
-              </label>
-              <div className="action-row">
-                <button className="btn btn-danger" type="submit" disabled={busy || !reason.trim()}>
-                  Confirm cancellation
-                </button>
-                <button
-                  className="btn btn-secondary"
-                  type="button"
-                  disabled={busy}
-                  onClick={() => setCancelId(null)}
-                >
-                  Keep event
-                </button>
-              </div>
-            </form>
-          ) : (
-            Date.parse(event.ends_at) > Date.now() && (
-              <div>
-                <button
-                  className="btn btn-secondary"
-                  disabled={busy}
-                  onClick={() => {
-                    setCancelId(event.id);
-                    setReason('');
-                    setActionError('');
-                  }}
-                >
-                  Cancel event
-                </button>
-              </div>
-            )
-          )}
-        </article>
-      ))}
+              </article>
+            );
+          })}
+        </div>
+      )}
+
       {next !== null && (
-        <div className="community-event-load-more">
+        <div className="cu-load-more">
           <button
-            className="btn btn-secondary"
+            type="button"
+            className="btn btn-secondary btn-sm"
             disabled={loading || busy}
             onClick={() => {
               if (offset === next) setRefresh((value) => value + 1);
               else setOffset(next);
             }}
           >
-            Load more events
+            Load older events
           </button>
         </div>
       )}
-    </section>
+
+      {/* Create Community Event Modal */}
+      {composerOpen && (
+        <div
+          className="modal-backdrop community-composer-backdrop"
+          onMouseDown={(ev) => {
+            if (ev.target === ev.currentTarget && !busy) onComposerChange?.(false);
+          }}
+        >
+          <section
+            className="modal-content community-composer-modal cu-event-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="cu-event-modal-title"
+          >
+            <div className="community-composer-header">
+              <div>
+                <span className="community-section-kicker">COMMUNITY CALENDAR</span>
+                <h2 id="cu-event-modal-title">Create Community Event</h2>
+                <p>Schedule a local gathering, workshop, or volunteer drive.</p>
+              </div>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Close event form"
+                disabled={busy}
+                onClick={() => onComposerChange?.(false)}
+              >
+                <Icon name="close" size={17} />
+              </button>
+            </div>
+
+            <form className="cu-event-modal-form" onSubmit={publish}>
+              <div className="cu-form-grid-2">
+                <label className="community-event-field">
+                  <span>Event title</span>
+                  <input
+                    className="form-input"
+                    type="text"
+                    required
+                    maxLength={120}
+                    placeholder="e.g. Ward 5 Clean-Up Drive"
+                    value={fields.title}
+                    disabled={busy}
+                    onChange={(event) => setFields({ ...fields, title: event.target.value })}
+                  />
+                </label>
+
+                <label className="community-event-field">
+                  <span>Venue or meeting point</span>
+                  <input
+                    className="form-input"
+                    type="text"
+                    required
+                    maxLength={200}
+                    placeholder="e.g. Municipal Town Hall"
+                    value={fields.venue}
+                    disabled={busy}
+                    onChange={(event) => setFields({ ...fields, venue: event.target.value })}
+                  />
+                </label>
+
+                <label className="community-event-field">
+                  <span>Starts</span>
+                  <input
+                    className="form-input"
+                    type="datetime-local"
+                    required
+                    value={fields.startsAt}
+                    disabled={busy}
+                    onChange={(event) => setFields({ ...fields, startsAt: event.target.value })}
+                  />
+                </label>
+
+                <label className="community-event-field">
+                  <span>Ends</span>
+                  <input
+                    className="form-input"
+                    type="datetime-local"
+                    required
+                    value={fields.endsAt}
+                    disabled={busy}
+                    onChange={(event) => setFields({ ...fields, endsAt: event.target.value })}
+                  />
+                </label>
+              </div>
+
+              {timezone && (
+                <p className="help-text">Times use your browser time zone ({timezone}).</p>
+              )}
+
+              <div className="cu-form-grid-2">
+                <label className="community-event-field">
+                  <span>Capacity (optional)</span>
+                  <input
+                    className="form-input"
+                    type="number"
+                    min={1}
+                    max={10000}
+                    placeholder="Unlimited if left empty"
+                    value={fields.capacity}
+                    disabled={busy}
+                    onChange={(event) => setFields({ ...fields, capacity: event.target.value })}
+                  />
+                </label>
+              </div>
+
+              <label className="community-event-field">
+                <span>Description</span>
+                <textarea
+                  className="form-input"
+                  required
+                  maxLength={2000}
+                  rows={3}
+                  placeholder="Share what members will do, what to bring, and who can join…"
+                  value={fields.description}
+                  disabled={busy}
+                  onChange={(event) => setFields({ ...fields, description: event.target.value })}
+                />
+              </label>
+
+              <div className="community-event-field">
+                <span className="community-field-label">Cover image (optional)</span>
+                <label className={`community-upload-dropzone ${photo ? 'has-file' : ''}`}>
+                  <input
+                    ref={photoInput}
+                    className="community-file-input"
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    aria-label="Event image"
+                    disabled={busy}
+                    onChange={(change) => {
+                      const selected = change.currentTarget.files?.[0] ?? null;
+                      if (selected && !PHOTO_TYPES.includes(selected.type)) {
+                        setPhotoProblem('Choose a JPEG, PNG or WebP image.');
+                        change.currentTarget.value = '';
+                        return;
+                      }
+                      if (selected && selected.size > PHOTO_MAX_BYTES) {
+                        setPhotoProblem('The image must be 5 MB or smaller.');
+                        change.currentTarget.value = '';
+                        return;
+                      }
+                      setPhotoProblem('');
+                      setPhoto(selected);
+                    }}
+                  />
+                  <span className="community-upload-icon" aria-hidden="true">
+                    <Icon name="plus" size={18} />
+                  </span>
+                  <span className="community-upload-copy">
+                    <strong>{photo?.name ?? 'Attach a cover photo'}</strong>
+                    <small>JPEG, PNG or WebP · Up to 5 MB</small>
+                  </span>
+                  <span className="community-upload-action">Browse</span>
+                </label>
+                {photoProblem && (
+                  <p className="error-message" role="alert">
+                    {photoProblem}
+                  </p>
+                )}
+                {photoPreview && (
+                  <div className="community-announcement-photo-preview">
+                    {/* eslint-disable-next-line @next/next/no-img-element -- Local object URL preview. */}
+                    <img src={photoPreview} alt="Event image preview" />
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={busy}
+                      onClick={() => {
+                        setPhoto(null);
+                        if (photoInput.current) photoInput.current.value = '';
+                      }}
+                    >
+                      Remove image
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <label className="cu-credit-toggle">
+                <input
+                  type="checkbox"
+                  checked={earnsCredits}
+                  disabled={busy}
+                  onChange={(event) => setEarnsCredits(event.target.checked)}
+                />
+                <div>
+                  <strong>Award volunteer time credits (1 credit / hour)</strong>
+                  <small>
+                    Generates a venue QR code for on-site check-in; credits are paid once you confirm attendance.
+                  </small>
+                </div>
+              </label>
+
+              {earnsCredits && (
+                <fieldset className="cu-location-fieldset">
+                  <legend>Check-in GPS Coordinates</legend>
+                  <div className="cu-form-grid-3">
+                    {(
+                      [
+                        ['latitude', 'Latitude', -90, 90, 'any'],
+                        ['longitude', 'Longitude', -180, 180, 'any'],
+                        ['radius', 'Range (metres)', 50, 1000, '10'],
+                      ] as const
+                    ).map(([key, lbl, min, max, step]) => (
+                      <label className="community-event-field" key={key}>
+                        <span>{lbl}</span>
+                        <input
+                          className="form-input"
+                          type="number"
+                          required
+                          min={min}
+                          max={max}
+                          step={step}
+                          value={fields[key]}
+                          disabled={busy}
+                          onChange={(event) => setFields({ ...fields, [key]: event.target.value })}
+                        />
+                      </label>
+                    ))}
+                  </div>
+                  <div className="cu-action-row" style={{ marginTop: '10px' }}>
+                    <button
+                      className="btn btn-secondary btn-sm"
+                      type="button"
+                      disabled={busy || typeof navigator === 'undefined' || !navigator.geolocation}
+                      onClick={() =>
+                        navigator.geolocation.getCurrentPosition(
+                          (position) =>
+                            setFields((current) => ({
+                              ...current,
+                              latitude: position.coords.latitude.toFixed(6),
+                              longitude: position.coords.longitude.toFixed(6),
+                            })),
+                          () => setActionError('Could not read this device’s location.'),
+                          { enableHighAccuracy: true, timeout: 15000 },
+                        )
+                      }
+                    >
+                      <Icon name="mapPin" size={14} /> Use current location
+                    </button>
+                    {fields.latitude && fields.longitude && (
+                      <a
+                        className="btn btn-secondary btn-sm"
+                        target="_blank"
+                        rel="noreferrer"
+                        href={`https://www.google.com/maps?q=${encodeURIComponent(fields.latitude)},${encodeURIComponent(fields.longitude)}`}
+                      >
+                        Preview on map ↗
+                      </a>
+                    )}
+                  </div>
+                </fieldset>
+              )}
+
+              {actionError && (
+                <p role="alert" className="error-message">
+                  {actionError}
+                </p>
+              )}
+
+              <div className="community-compose-footer">
+                <p>Published events appear immediately in the mobile app for chapter members.</p>
+                <div className="community-composer-actions">
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={busy}
+                    onClick={() => onComposerChange?.(false)}
+                  >
+                    Cancel
+                  </button>
+                  <button className="btn btn-primary" type="submit" disabled={busy}>
+                    {busy ? 'Publishing…' : 'Publish event'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+    </div>
   );
 }

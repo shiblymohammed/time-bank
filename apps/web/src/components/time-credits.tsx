@@ -13,6 +13,7 @@ import {
   type CreditReview,
 } from '@/lib/credit-utils';
 import { indiaTime } from '@/lib/request-utils';
+import { Icon } from '@/components/icons';
 
 type Pool = {
   id: string;
@@ -336,14 +337,12 @@ export function TimeCredits({
   }, [member]);
   const [walletPage, setWalletPage] = useState(1);
   const members = useCreditData<{ memberships: Member[]; total: number }>(
-    section === 'wallets'
-      ? `${base}/memberships?status=APPROVED&search=${encodeURIComponent(search)}&limit=10&offset=${(memberPage - 1) * 10}`
-      : null,
+    `${base}/memberships?status=APPROVED&search=${encodeURIComponent(search)}&limit=10&offset=${(memberPage - 1) * 10}`,
     version,
     onExpired,
   );
   const walletHistory = useCreditData<History & { wallet: Wallet | null }>(
-    section === 'wallets' && member
+    member
       ? `${base}/wallets/${member.userId}/transactions?page=${walletPage}&limit=10`
       : null,
     version,
@@ -351,7 +350,7 @@ export function TimeCredits({
   );
   const [reviewPage, setReviewPage] = useState(1);
   const reviews = useCreditData<{ data: CreditReview[]; total: number }>(
-    section === 'reviews' ? `${base}/credit-reviews?page=${reviewPage}&limit=10` : null,
+    `${base}/credit-reviews?page=${reviewPage}&limit=10`,
     version,
     onExpired,
   );
@@ -535,513 +534,900 @@ export function TimeCredits({
   const own = member?.userId === userId;
   const activeWallet =
     wallet?.status === 'ACTIVE' && wallet.accountStatus === 'ACTIVE' && !wallet.restricted;
+  const totalPoolCredits = localPools.reduce((sum, p) => sum + Number(p.balanceCredits || 0), 0);
+  const openReviewsCount =
+    reviews.data?.data.filter((r) => !r.decision).length ?? 0;
 
   return (
-    <div className="credit-workspace request-workspace">
-      <div className="credit-policy">
-        <strong>Eligible beneficiaries receive assistance free.</strong>
-        <p>
-          Older people, people with disabilities and other approved beneficiaries can receive help
-          regardless of their credit balance. Pool funding is voluntary.
-        </p>
-      </div>
-      <div className="ops-tabs" role="group" aria-label="Time credit section">
-        {(['pools', 'wallets', 'reviews'] as const).map((tab) => (
-          <button
-            key={tab}
-            className="ops-tab"
-            aria-pressed={section === tab}
-            disabled={pending}
-            onClick={() => setSection(tab)}
-          >
-            {
-              { pools: 'Community pools', wallets: 'Member wallets', reviews: 'Credit reviews' }[
-                tab
-              ]
-            }
-          </button>
-        ))}
+    <div className="credit-workspace request-workspace tc-dashboard">
+      {/* Row 1: 4 Interactive Summary KPI Cards */}
+      <div className="coordinator-kpi-row">
         <button
-          className="btn btn-secondary ops-refresh"
-          disabled={pending}
-          onClick={() => setRefresh((v) => v + 1)}
+          type="button"
+          className="modern-kpi-card kpi-tone-blue org-kpi-btn"
+          style={
+            {
+              '--kpi-color': '#2f63e6',
+              '--kpi-glow': 'rgba(47, 99, 230, 0.10)',
+            } as React.CSSProperties
+          }
+          onClick={() => setSection('pools')}
         >
-          Refresh credits
+          <div className="kpi-card-header">
+            <span className="kpi-card-label">Community Pools</span>
+            <div className="kpi-card-icon" aria-hidden="true">
+              <Icon name="organizations" size={18} />
+            </div>
+          </div>
+          <div className="kpi-card-body">
+            <strong className="kpi-card-value">{localPools.length.toLocaleString('en-IN')}</strong>
+          </div>
+          <div className="kpi-card-footer">
+            <span className="kpi-card-pill">
+              <span className="kpi-pill-dot" aria-hidden="true" />
+              Approved assistance funds
+            </span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          className="modern-kpi-card kpi-tone-emerald org-kpi-btn"
+          style={
+            {
+              '--kpi-color': '#16a34a',
+              '--kpi-glow': 'rgba(22, 163, 74, 0.10)',
+            } as React.CSSProperties
+          }
+          onClick={() => setSection('pools')}
+        >
+          <div className="kpi-card-header">
+            <span className="kpi-card-label">Available Pool Credits</span>
+            <div className="kpi-card-icon" aria-hidden="true">
+              <Icon name="wallet" size={18} />
+            </div>
+          </div>
+          <div className="kpi-card-body">
+            <strong className="kpi-card-value">{creditLabel(totalPoolCredits)}</strong>
+          </div>
+          <div className="kpi-card-footer">
+            <span className="kpi-card-pill">
+              <span className="kpi-pill-dot" aria-hidden="true" />
+              Voluntary donated hours
+            </span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          className="modern-kpi-card kpi-tone-purple org-kpi-btn"
+          style={
+            {
+              '--kpi-color': '#7c3aed',
+              '--kpi-glow': 'rgba(124, 58, 237, 0.10)',
+            } as React.CSSProperties
+          }
+          onClick={() => setSection('wallets')}
+        >
+          <div className="kpi-card-header">
+            <span className="kpi-card-label">Member Wallets</span>
+            <div className="kpi-card-icon" aria-hidden="true">
+              <Icon name="users" size={18} />
+            </div>
+          </div>
+          <div className="kpi-card-body">
+            <strong className="kpi-card-value">
+              {members.data ? members.data.total.toLocaleString('en-IN') : '—'}
+            </strong>
+          </div>
+          <div className="kpi-card-footer">
+            <span className="kpi-card-pill">
+              <span className="kpi-pill-dot" aria-hidden="true" />
+              Universal time-credit wallets
+            </span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          className="modern-kpi-card kpi-tone-amber org-kpi-btn"
+          style={
+            {
+              '--kpi-color': '#d97706',
+              '--kpi-glow': 'rgba(217, 119, 6, 0.10)',
+            } as React.CSSProperties
+          }
+          onClick={() => setSection('reviews')}
+        >
+          <div className="kpi-card-header">
+            <span className="kpi-card-label">Credit Reviews</span>
+            <div className="kpi-card-icon" aria-hidden="true">
+              <Icon name="safety" size={18} />
+            </div>
+          </div>
+          <div className="kpi-card-body">
+            <strong className="kpi-card-value">
+              {reviews.data ? reviews.data.total.toLocaleString('en-IN') : '—'}
+            </strong>
+          </div>
+          <div className="kpi-card-footer">
+            <span className="kpi-card-pill">
+              <span className="kpi-pill-dot" aria-hidden="true" />
+              {openReviewsCount > 0 ? `${openReviewsCount} awaiting action →` : 'Dual-control ledger holds'}
+            </span>
+          </div>
         </button>
       </div>
 
-      {section === 'pools' && (
-        <>
-          <div className="section-heading">
-            <div>
-              <h2>Community pools</h2>
-              <p className="help-text">Approved funds for this organization’s assistance.</p>
-            </div>
-            {permissions.administer && (
-              <button className="btn btn-primary" disabled={pending} onClick={createPool}>
-                Approve pool
-              </button>
-            )}
-          </div>
-          <Feedback error={pools.error} loading={pools.loading} />
-          {pools.data && (
-            <div className="credit-pools">
-              {localPools.map((pool) => (
-                <button
-                  key={pool.id}
-                  className="glass-panel credit-pool"
-                  disabled={pending}
-                  aria-pressed={pool.id === poolId}
-                  onClick={() => {
-                    setPoolId(pool.id);
-                    setPoolPage(1);
-                    setRequestId('');
-                    setRequestPage(1);
-                  }}
-                >
-                  <strong>{pool.name}</strong>
-                  <span>{creditLabel(pool.balanceCredits)} available credits</span>
-                  <span className="help-text">View history and funding</span>
-                </button>
-              ))}
-            </div>
-          )}
-          {pools.data && !localPools.length && (
-            <p className="glass-panel empty-state">
-              No active community pools in this organization.
-            </p>
-          )}
-          <Feedback error={poolHistory.error} loading={poolHistory.loading} />
-          {selectedPool && poolHistory.data && (
-            <section className="glass-panel detail-panel" aria-label="Pool history">
-              <h3>{selectedPool.name}</h3>
-              <p>
-                {creditLabel(poolHistory.data.balance_credits)} available ·{' '}
-                {creditLabel(poolHistory.data.frozen_credits)} frozen
-              </p>
-              <Ledger
-                data={poolHistory.data.data}
-                pending={pending}
-                openReview={(entry) =>
-                  reviewSource({
-                    id: entry.id,
-                    maximum: Number(entry.reviewable_amount),
-                    label: selectedPool.name,
-                  })
-                }
-              />
-              <Pages
-                page={poolPage}
-                total={poolHistory.data.total}
-                setPage={setPoolPage}
-                pending={pending}
-              />
-              {permissions.administer && (
-                <section className="credit-funding" aria-label="Fund completed assistance">
-                  <h3>Fund completed assistance</h3>
-                  <p>
-                    Choose a completed request. The contribution cannot exceed its verified service
-                    credits or this pool’s available balance.
-                  </p>
-                  <Feedback
-                    error={completed.error || funding.error}
-                    loading={completed.loading || funding.loading}
-                  />
-                  {completed.data && (
-                    <>
-                      <label>
-                        Completed request
-                        <select
-                          className="form-input"
-                          value={requestId}
-                          disabled={pending}
-                          onChange={(event) => setRequestId(event.target.value)}
-                        >
-                          <option value="">Choose a request</option>
-                          {completed.data.data.map((row) => (
-                            <option key={row.id} value={row.id}>
-                              {row.requestNumber} ·{' '}
-                              {row.serviceCatalog?.customLabelEn ||
-                                row.serviceCatalog?.globalService?.nameEn ||
-                                'Assistance'}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      {!completed.data.data.length && (
-                        <p className="help-text">
-                          No completed requests yet. Beneficiary assistance remains free.
-                        </p>
-                      )}
-                      <Pages
-                        page={requestPage}
-                        total={completed.data.total}
-                        pending={pending}
-                        setPage={(page) => {
-                          setRequestPage(page);
-                          setRequestId('');
-                        }}
-                      />
-                    </>
-                  )}
-                  {funding.data && (
-                    <div className="credit-funding-summary">
-                      <p>{creditLabel(funding.data.verifiedCredits)} verified service credits.</p>
-                      {funding.data.funding ? (
-                        <p role="status">
-                          Already funded: {creditLabel(funding.data.funding.amount)} credits ·{' '}
-                          {funding.data.funding.source}. No further contribution is allowed.
-                        </p>
-                      ) : (
-                        <button
-                          className="btn btn-primary"
-                          disabled={
-                            pending ||
-                            Number(poolHistory.data.balance_credits) < 0.01 ||
-                            funding.data.verifiedCredits < 0.01 ||
-                            funding.data.status !== 'COMPLETED'
-                          }
-                          onClick={spendPool}
-                        >
-                          Fund from this pool
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </section>
-              )}
-            </section>
-          )}
-        </>
-      )}
-
-      {section === 'wallets' && (
-        <>
-          <h2>Member wallets</h2>
-          <p className="section-description">
-            View local credit history. Wallet balances are universal; transactions shown here belong
-            to this organization.
+      {/* Policy Callout Banner */}
+      <div className="tc-policy-banner">
+        <span className="tc-policy-icon" aria-hidden="true">
+          <Icon name="safety" size={18} />
+        </span>
+        <div>
+          <strong>Eligible beneficiaries receive assistance free</strong>
+          <p>
+            Older adults, people with disabilities, and other approved beneficiaries receive help regardless of credit balance. Community pool funding is voluntary.
           </p>
-          <label>
-            Find a member
-            <input
-              className="form-input"
-              type="search"
-              placeholder="Name, membership number or phone"
-              value={search}
+        </div>
+      </div>
+
+      {/* Row 2: Segmented Tabs & Action Bar */}
+      <div className="sc-action-bar">
+        <div className="sc-bar-left">
+          <div className="ops-segmented-tabs sc-mode-tabs" role="tablist" aria-label="Time credit section">
+            <button
+              type="button"
+              role="tab"
+              className="ops-segmented-tab"
+              aria-selected={section === 'pools'}
+              aria-pressed={section === 'pools'}
               disabled={pending}
-              onChange={(event) => {
-                setSearch(event.target.value);
-                setMemberPage(1);
-              }}
-            />
-          </label>
-          <Feedback error={members.error} loading={members.loading} />
-          {members.data && (
-            <section className="glass-panel detail-panel" aria-label="Member results">
-              {members.data.memberships.map((row) => (
-                <div className="document-row" key={row.id}>
-                  <span>{memberLabel(row)}</span>
+              onClick={() => setSection('pools')}
+            >
+              Community Pools ({localPools.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              className="ops-segmented-tab"
+              aria-selected={section === 'wallets'}
+              aria-pressed={section === 'wallets'}
+              disabled={pending}
+              onClick={() => setSection('wallets')}
+            >
+              Member Wallets
+            </button>
+            <button
+              type="button"
+              role="tab"
+              className="ops-segmented-tab"
+              aria-selected={section === 'reviews'}
+              aria-pressed={section === 'reviews'}
+              disabled={pending}
+              onClick={() => setSection('reviews')}
+            >
+              Credit Reviews
+              {openReviewsCount > 0 && <span className="sc-tab-badge">{openReviewsCount}</span>}
+            </button>
+          </div>
+        </div>
+
+        <div className="sc-bar-right">
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={pending}
+            onClick={() => setRefresh((v) => v + 1)}
+          >
+            <Icon name="refresh" size={15} /> Refresh
+          </button>
+          {section === 'pools' && permissions.administer && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={pending}
+              onClick={createPool}
+            >
+              <Icon name="plus" size={16} /> Approve pool
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* TAB 1: COMMUNITY POOLS */}
+      {section === 'pools' && (
+        <div className="tc-stack">
+          <Feedback error={pools.error} loading={pools.loading} />
+
+          {pools.data && localPools.length > 0 && (
+            <div className="tc-pools-grid">
+              {localPools.map((pool) => {
+                const isSelected = pool.id === poolId;
+                return (
                   <button
-                    className="btn btn-secondary"
+                    key={pool.id}
+                    type="button"
+                    className={`na-card tc-pool-card${isSelected ? ' is-selected' : ''}`}
                     disabled={pending}
+                    aria-pressed={isSelected}
                     onClick={() => {
-                      setMember(row);
-                      setWalletPage(1);
+                      setPoolId(pool.id);
+                      setPoolPage(1);
+                      setRequestId('');
+                      setRequestPage(1);
                     }}
                   >
-                    View {memberLabel(row)}
+                    <div className="tc-pool-top">
+                      <span className="cu-head-icon is-blue" aria-hidden="true">
+                        <Icon name="wallet" size={18} />
+                      </span>
+                      <span className={`sc-status-pill ${isSelected ? 'is-active' : 'is-draft'}`}>
+                        <i aria-hidden="true" /> {isSelected ? 'Inspecting' : 'Select pool'}
+                      </span>
+                    </div>
+                    <strong className="tc-pool-name">{pool.name}</strong>
+                    <div className="tc-pool-balance">
+                      <span>{creditLabel(pool.balanceCredits)}</span>
+                      <small>available credits</small>
+                    </div>
+                    <span className="tc-pool-cta">
+                      View ledger &amp; fund requests <Icon name="arrowRight" size={13} />
+                    </span>
                   </button>
-                </div>
-              ))}
-              {!members.data.memberships.length && (
-                <p className="empty-state">No matching members.</p>
-              )}
-              <Pages
-                page={memberPage}
-                total={members.data.total}
-                setPage={setMemberPage}
-                pending={pending}
-              />
-            </section>
+                );
+              })}
+            </div>
           )}
-          {member && createPortal(
-            <div
-              className="modal-backdrop wallet-modal-backdrop"
-              data-admin-theme={theme}
-              onMouseDown={(event) => {
-                if (event.target === event.currentTarget) setMember(null);
-              }}
-            >
-              <section
-                className="modal-content wallet-modal-content"
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby="wallet-dialog-title"
-              >
-                <div className="wallet-modal-heading">
-                  <div>
-                    <span className="wallet-modal-kicker">MEMBER ACCOUNT</span>
-                    <h2 id="wallet-dialog-title">{memberLabel(member)}’s wallet</h2>
-                    <p>Wallet balance, status and organization credit history.</p>
-                  </div>
+
+          {pools.data && !localPools.length && (
+            <div className="na-card na-all-clear">
+              <span className="na-clear-badge" aria-hidden="true">
+                <Icon name="wallet" size={22} />
+              </span>
+              <strong>No community pools in this municipality yet</strong>
+              <p>
+                Approve a community pool so members can donate time credits to support local assistance visits.
+              </p>
+              {permissions.administer && (
+                <div className="na-clear-actions">
                   <button
-                    ref={closeWalletDialog}
                     type="button"
-                    className="icon-button wallet-dialog-close"
-                    aria-label="Close member wallet"
-                    onClick={() => setMember(null)}
+                    className="btn btn-primary btn-sm"
+                    disabled={pending}
+                    onClick={createPool}
                   >
-                    ×
+                    <Icon name="plus" size={15} /> Approve first pool
                   </button>
                 </div>
-                {walletHistory.error && <p className="error-message" role="alert">{walletHistory.error}</p>}
-                {walletHistory.loading && <p className="loading-line" role="status">Loading wallet history…</p>}
-                {walletHistory.data && (
-                  <>
-                    {!wallet && <p className="empty-state">No time-credit wallet has been created for this member yet.</p>}
-                    {wallet && (
+              )}
+            </div>
+          )}
+
+          <Feedback error={poolHistory.error} loading={poolHistory.loading} />
+
+          {selectedPool && poolHistory.data && (
+            <section className="na-card cu-section-card" aria-label="Pool history">
+              <header className="cu-card-head">
+                <div className="cu-head-left">
+                  <span className="cu-head-icon is-emerald" aria-hidden="true">
+                    <Icon name="wallet" size={18} />
+                  </span>
+                  <div>
+                    <h3>{selectedPool.name}</h3>
+                    <p>Pool ledger transactions and voluntary request funding</p>
+                  </div>
+                </div>
+                <div className="cu-head-right">
+                  <span className="sc-spec-chip is-open">
+                    {creditLabel(poolHistory.data.balance_credits)} available
+                  </span>
+                  <span className="sc-spec-chip">
+                    {creditLabel(poolHistory.data.frozen_credits)} frozen
+                  </span>
+                </div>
+              </header>
+
+              <div className="cu-card-body">
+                <Ledger
+                  data={poolHistory.data.data}
+                  pending={pending}
+                  openReview={(entry) =>
+                    reviewSource({
+                      id: entry.id,
+                      maximum: Number(entry.reviewable_amount),
+                      label: selectedPool.name,
+                    })
+                  }
+                />
+                <Pages
+                  page={poolPage}
+                  total={poolHistory.data.total}
+                  setPage={setPoolPage}
+                  pending={pending}
+                />
+
+                {permissions.administer && (
+                  <section className="tc-funding-box" aria-label="Fund completed assistance">
+                    <div>
+                      <h4>Fund Completed Assistance</h4>
+                      <p>
+                        Retire donated pool credits against a completed request (cannot exceed verified credits or pool balance).
+                      </p>
+                    </div>
+                    <Feedback
+                      error={completed.error || funding.error}
+                      loading={completed.loading || funding.loading}
+                    />
+                    {completed.data && (
                       <>
-                        <div className="wallet-summary-card">
-                          <div><small>Available balance</small><strong>{creditLabel(wallet.balanceCredits)}</strong></div>
-                          <div><small>Frozen credits</small><strong>{creditLabel(wallet.frozenCredits)}</strong></div>
-                          <p>Wallet {wallet.status === 'ACTIVE' ? 'active' : 'frozen or closed'} · Account {wallet.accountStatus.replaceAll('_', ' ').toLowerCase()}{wallet.restricted ? ' · Restriction active' : ''}</p>
-                        </div>
-                        <div className="wallet-dialog-actions">
-                          {permissions.administer && (
-                            <button
-                              className="btn btn-secondary"
-                              disabled={pending || own || !activeWallet || wallet.releasableCredits < 0.01}
-                              onClick={releaseEarnings}
-                            >Release frozen earnings</button>
-                          )}
-                          {permissions.controlWallet && ['ACTIVE', 'FROZEN'].includes(wallet.status) && (
-                            <button
-                              className="btn btn-secondary"
-                              disabled={pending || own || (wallet.status === 'FROZEN' && (wallet.accountStatus !== 'ACTIVE' || wallet.restricted))}
-                              onClick={() => walletStatus(wallet.status === 'FROZEN' ? 'ACTIVE' : 'FROZEN')}
-                            >{wallet.status === 'FROZEN' ? 'Restore wallet' : 'Freeze wallet'}</button>
-                          )}
-                        </div>
-                        {permissions.administer && <p className="help-text">{creditLabel(wallet.releasableCredits)} frozen earnings from this organization are available for release. Disputed credits are excluded.</p>}
-                        {own && <p className="help-text">Another staff member must review or release your credits.</p>}
-                        <Ledger
-                          data={walletHistory.data.data}
-                          pending={pending}
-                          own={own}
-                          openReview={(entry) => reviewSource({
-                            id: entry.id,
-                            maximum: Number(entry.reviewable_amount),
-                            label: `${memberLabel(member)} · ${kind(entry.tx_type)}`,
-                          })}
-                        />
-                        <Pages page={walletPage} total={walletHistory.data.total} setPage={setWalletPage} pending={pending} />
+                        <label className="cu-field-stack">
+                          <span>Select completed request</span>
+                          <select
+                            className="form-input"
+                            value={requestId}
+                            disabled={pending}
+                            onChange={(event) => setRequestId(event.target.value)}
+                          >
+                            <option value="">Choose a completed request…</option>
+                            {completed.data.data.map((row) => (
+                              <option key={row.id} value={row.id}>
+                                {row.requestNumber} ·{' '}
+                                {row.serviceCatalog?.customLabelEn ||
+                                  row.serviceCatalog?.globalService?.nameEn ||
+                                  'Assistance'}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        {!completed.data.data.length && (
+                          <p className="help-text">
+                            No completed requests yet. Beneficiary assistance remains free.
+                          </p>
+                        )}
+                        {completed.data.total > 10 && (
+                          <Pages
+                            page={requestPage}
+                            total={completed.data.total}
+                            pending={pending}
+                            setPage={(page) => {
+                              setRequestPage(page);
+                              setRequestId('');
+                            }}
+                          />
+                        )}
                       </>
                     )}
-                  </>
+                    {funding.data && (
+                      <div className="tc-funding-summary">
+                        <span>
+                          Verified service credits: <strong>{creditLabel(funding.data.verifiedCredits)}</strong>
+                        </span>
+                        {funding.data.funding ? (
+                          <span className="sc-status-pill is-active" role="status">
+                            <i aria-hidden="true" /> Already funded ({creditLabel(funding.data.funding.amount)} ·{' '}
+                            {funding.data.funding.source})
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            disabled={
+                              pending ||
+                              Number(poolHistory.data.balance_credits) < 0.01 ||
+                              funding.data.verifiedCredits < 0.01 ||
+                              funding.data.status !== 'COMPLETED'
+                            }
+                            onClick={spendPool}
+                          >
+                            Fund from this pool
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </section>
                 )}
-              </section>
-            </div>,
-            document.body,
+              </div>
+            </section>
           )}
-        </>
+        </div>
       )}
 
+      {/* TAB 2: MEMBER WALLETS */}
+      {section === 'wallets' && (
+        <div className="tc-stack">
+          <div className="na-card sc-filter-card">
+            <div className="sc-filter-controls">
+              <div className="sc-search-box">
+                <Icon name="search" size={16} />
+                <input
+                  type="search"
+                  aria-label="Search member wallets"
+                  placeholder="Search approved member by name, membership number, or phone…"
+                  value={search}
+                  disabled={pending}
+                  onChange={(event) => {
+                    setSearch(event.target.value);
+                    setMemberPage(1);
+                  }}
+                />
+                {search && (
+                  <button
+                    type="button"
+                    className="sc-clear-icon"
+                    aria-label="Clear search"
+                    onClick={() => {
+                      setSearch('');
+                      setMemberPage(1);
+                    }}
+                  >
+                    <Icon name="close" size={14} />
+                  </button>
+                )}
+              </div>
+
+              {members.data && (
+                <span className="sc-match-count">
+                  <strong>{members.data.total.toLocaleString('en-IN')}</strong> approved members
+                </span>
+              )}
+            </div>
+          </div>
+
+          <Feedback error={members.error} loading={members.loading} />
+
+          {members.data && (
+            <div className="table-container glass-panel modern-table-container">
+              <table className="custom-table mbr-table">
+                <thead>
+                  <tr>
+                    <th style={{ width: '44%' }}>Member</th>
+                    <th style={{ width: '24%' }}>Membership Code</th>
+                    <th style={{ width: '20%' }}>Phone</th>
+                    <th style={{ width: '12%', textAlign: 'right' }}>Wallet</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {members.data.memberships.map((row) => (
+                    <tr
+                      key={row.id}
+                      className="mbr-row"
+                      onClick={() => {
+                        setMember(row);
+                        setWalletPage(1);
+                      }}
+                    >
+                      <td>
+                        <div className="mbr-identity">
+                          <div className="mbr-avatar is-approved" aria-hidden="true">
+                            {memberLabel(row)[0]?.toUpperCase()}
+                          </div>
+                          <strong>{memberLabel(row)}</strong>
+                        </div>
+                      </td>
+                      <td>
+                        {row.membershipNumber ? (
+                          <code className="sc-code-tag">{row.membershipNumber}</code>
+                        ) : (
+                          <span className="mbr-unassigned">—</span>
+                        )}
+                      </td>
+                      <td>
+                        <span className="mbr-phone mono">{row.user?.phoneE164 ?? '—'}</span>
+                      </td>
+                      <td style={{ textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={pending}
+                          onClick={() => {
+                            setMember(row);
+                            setWalletPage(1);
+                          }}
+                        >
+                          <Icon name="wallet" size={14} /> Open wallet
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+
+                  {!members.data.memberships.length && (
+                    <tr>
+                      <td colSpan={4} className="sc-proposals-empty-cell">
+                        <div className="sc-proposals-empty">
+                          <span className="sc-empty-icon" aria-hidden="true">
+                            <Icon name="users" size={22} />
+                          </span>
+                          <strong>No matching approved members</strong>
+                          <p>Try searching by another name, membership number, or phone number.</p>
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {members.data && members.data.total > 10 && (
+            <Pages
+              page={memberPage}
+              total={members.data.total}
+              setPage={setMemberPage}
+              pending={pending}
+            />
+          )}
+
+          {member &&
+            createPortal(
+              <div
+                className="modal-backdrop wallet-modal-backdrop"
+                data-admin-theme={theme}
+                onMouseDown={(event) => {
+                  if (event.target === event.currentTarget) setMember(null);
+                }}
+              >
+                <section
+                  className="modal-content wallet-modal-content"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-labelledby="wallet-dialog-title"
+                >
+                  <div className="wallet-modal-heading">
+                    <div>
+                      <span className="wallet-modal-kicker">UNIVERSAL TIME-CREDIT WALLET</span>
+                      <h2 id="wallet-dialog-title">{memberLabel(member)}’s Wallet</h2>
+                      <p>Universal balance, hold status, and organization credit ledger.</p>
+                    </div>
+                    <button
+                      ref={closeWalletDialog}
+                      type="button"
+                      className="icon-button wallet-dialog-close"
+                      aria-label="Close member wallet"
+                      onClick={() => setMember(null)}
+                    >
+                      <Icon name="close" size={17} />
+                    </button>
+                  </div>
+                  {walletHistory.error && (
+                    <p className="error-message" role="alert">
+                      {walletHistory.error}
+                    </p>
+                  )}
+                  {walletHistory.loading && (
+                    <p className="loading-line" role="status">
+                      Loading wallet history…
+                    </p>
+                  )}
+                  {walletHistory.data && (
+                    <>
+                      {!wallet && (
+                        <p className="empty-state">
+                          No time-credit wallet has been created for this member yet.
+                        </p>
+                      )}
+                      {wallet && (
+                        <>
+                          <div className="tc-wallet-tiles">
+                            <div className="tc-wallet-tile">
+                              <span>Available balance</span>
+                              <strong>{creditLabel(wallet.balanceCredits)}</strong>
+                              <small>Spendable / transferable</small>
+                            </div>
+                            <div className="tc-wallet-tile">
+                              <span>Frozen credits</span>
+                              <strong>{creditLabel(wallet.frozenCredits)}</strong>
+                              <small>Held or cooling off</small>
+                            </div>
+                            <div className="tc-wallet-tile">
+                              <span>Wallet status</span>
+                              <strong>
+                                {wallet.status === 'ACTIVE' ? 'Active' : 'Frozen / Closed'}
+                              </strong>
+                              <small>
+                                Account {wallet.accountStatus.replaceAll('_', ' ').toLowerCase()}
+                                {wallet.restricted ? ' · Restricted' : ''}
+                              </small>
+                            </div>
+                          </div>
+
+                          <div className="wallet-dialog-actions">
+                            {permissions.administer && (
+                              <button
+                                type="button"
+                                className="btn btn-primary btn-sm"
+                                disabled={
+                                  pending || own || !activeWallet || wallet.releasableCredits < 0.01
+                                }
+                                onClick={releaseEarnings}
+                              >
+                                Release frozen earnings ({creditLabel(wallet.releasableCredits)})
+                              </button>
+                            )}
+                            {permissions.controlWallet &&
+                              ['ACTIVE', 'FROZEN'].includes(wallet.status) && (
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm sc-deactivate-btn"
+                                  disabled={
+                                    pending ||
+                                    own ||
+                                    (wallet.status === 'FROZEN' &&
+                                      (wallet.accountStatus !== 'ACTIVE' || wallet.restricted))
+                                  }
+                                  onClick={() =>
+                                    walletStatus(wallet.status === 'FROZEN' ? 'ACTIVE' : 'FROZEN')
+                                  }
+                                >
+                                  {wallet.status === 'FROZEN' ? 'Restore wallet' : 'Freeze wallet'}
+                                </button>
+                              )}
+                          </div>
+                          {own && (
+                            <p className="help-text">
+                              Another staff member must review or release your own credits.
+                            </p>
+                          )}
+                          <Ledger
+                            data={walletHistory.data.data}
+                            pending={pending}
+                            own={own}
+                            openReview={(entry) =>
+                              reviewSource({
+                                id: entry.id,
+                                maximum: Number(entry.reviewable_amount),
+                                label: `${memberLabel(member)} · ${kind(entry.tx_type)}`,
+                              })
+                            }
+                          />
+                          {walletHistory.data.total > 10 && (
+                            <Pages
+                              page={walletPage}
+                              total={walletHistory.data.total}
+                              setPage={setWalletPage}
+                              pending={pending}
+                            />
+                          )}
+                        </>
+                      )}
+                    </>
+                  )}
+                </section>
+              </div>,
+              document.body,
+            )}
+        </div>
+      )}
+
+      {/* TAB 3: CREDIT REVIEWS */}
       {section === 'reviews' && (
-        <>
-          <h2>Credit reviews</h2>
-          <p className="section-description">
-            A coordinator records the investigation. A different administrator approves release or
-            correction. Start a review from a member’s credit history or a pool transaction.
-          </p>
+        <div className="tc-stack">
           <Feedback error={reviews.error} loading={reviews.loading} />
           {reviews.data && (
             <>
-              {reviews.data.data.map((review) => (
-                <section
-                  key={review.id}
-                  className="glass-panel detail-panel credit-review"
-                  aria-label={`Credit review for ${reviewMemberLabel(review)}`}
-                >
-                  <div className="section-heading">
-                    <h3>{reviewMemberLabel(review)}</h3>
-                    <span className="badge">
-                      {review.decision === 'CORRECT'
+              {reviews.data.data.length === 0 ? (
+                <div className="na-card na-all-clear">
+                  <span className="na-clear-badge" aria-hidden="true">
+                    <Icon name="check" size={22} />
+                  </span>
+                  <strong>No credit reviews in this municipality</strong>
+                  <p>
+                    Start a dual-control investigation from any member wallet transaction or community pool ledger entry when needed.
+                  </p>
+                </div>
+              ) : (
+                <div className="cu-feed-list">
+                  {reviews.data.data.map((review) => {
+                    const statusTone =
+                      review.decision === 'CORRECT' || review.decision === 'RELEASE'
+                        ? 'is-active'
+                        : 'is-paused';
+                    const statusLabel =
+                      review.decision === 'CORRECT'
                         ? 'Corrected'
                         : review.decision === 'RELEASE'
                           ? 'Released'
                           : review.investigated_by
-                            ? 'Awaiting decision'
-                            : 'Awaiting investigation'}
-                    </span>
-                  </div>
-                  <p>
-                    {creditLabel(review.amount)} disputed · {creditLabel(review.held_amount)} held ·{' '}
-                    {indiaTime(review.created_at)}
-                  </p>
-                  {review.request_number && <p className="help-text">{review.request_number}</p>}
-                  <p className="credit-evidence">
-                    <strong>Reason:</strong> {review.reason}
-                  </p>
-                  {review.investigation && (
-                    <p className="credit-evidence">
-                      <strong>Investigation:</strong> {review.investigation}
-                    </p>
-                  )}
-                  {review.resolution && (
-                    <p className="credit-evidence">
-                      <strong>Decision:</strong> {review.resolution}
-                    </p>
-                  )}
-                  {review.parent_review_id && (
-                    <p className="help-text">Linked to an earlier review through a donation.</p>
-                  )}
-                  {!review.decision && review.pending_children > 0 && (
-                    <p className="help-text">
-                      Resolve {review.pending_children} linked review(s) before this one.
-                    </p>
-                  )}
-                  {!review.decision &&
-                    (review.opened_by === userId || review.investigated_by === userId) && (
-                      <p className="help-text">
-                        A different administrator must authorize this decision.
-                      </p>
-                    )}
-                  <div className="action-row">
-                    {!review.decision &&
-                      !review.investigated_by &&
-                      permissions.investigate &&
-                      review.subject_user_id !== userId && (
-                        <button
-                          className="btn btn-secondary"
-                          disabled={pending}
-                          onClick={() => investigate(review)}
-                        >
-                          Record investigation
-                        </button>
-                      )}
-                    {canResolveReview(review, userId, permissions.administer) && (
-                      <>
-                        <button
-                          className="btn btn-secondary"
-                          disabled={pending}
-                          onClick={() => resolve(review, 'RELEASE')}
-                        >
-                          Release hold
-                        </button>
-                        <button
-                          className="btn btn-primary"
-                          disabled={pending}
-                          onClick={() => resolve(review, 'CORRECT')}
-                        >
-                          Approve correction
-                        </button>
-                      </>
-                    )}
-                    {review.wallet_id && (
-                      <button
-                        className="btn btn-secondary"
-                        disabled={pending}
-                        onClick={() => {
-                          setTracing(review);
-                          setTransferPage(1);
-                        }}
+                            ? 'Awaiting admin decision'
+                            : 'Awaiting investigation';
+
+                    return (
+                      <section
+                        key={review.id}
+                        className="na-card cu-section-card"
+                        aria-label={`Credit review for ${reviewMemberLabel(review)}`}
                       >
-                        Trace donations
-                      </button>
-                    )}
-                  </div>
-                </section>
-              ))}
-              {!reviews.data.data.length && (
-                <p className="glass-panel empty-state">No credit reviews in this organization.</p>
+                        <header className="cu-card-head">
+                          <div className="cu-head-left">
+                            <span className="cu-head-icon is-amber" aria-hidden="true">
+                              <Icon name="safety" size={18} />
+                            </span>
+                            <div>
+                              <h3>{reviewMemberLabel(review)}</h3>
+                              <p>
+                                {creditLabel(review.amount)} disputed ·{' '}
+                                {creditLabel(review.held_amount)} held ·{' '}
+                                {indiaTime(review.created_at)}
+                              </p>
+                            </div>
+                          </div>
+                          <span className={`sc-status-pill ${statusTone}`}>
+                            <i aria-hidden="true" /> {statusLabel}
+                          </span>
+                        </header>
+
+                        <div className="cu-card-body">
+                          {review.request_number && (
+                            <span className="sc-code-tag">{review.request_number}</span>
+                          )}
+                          <div className="sc-local-callout">
+                            <strong>Reason:</strong> {review.reason}
+                          </div>
+                          {review.investigation && (
+                            <div className="sc-local-callout">
+                              <strong>Investigation:</strong> {review.investigation}
+                            </div>
+                          )}
+                          {review.resolution && (
+                            <div className="sc-local-callout">
+                              <strong>Decision:</strong> {review.resolution}
+                            </div>
+                          )}
+                          {review.parent_review_id && (
+                            <p className="help-text">
+                              Linked to an earlier review through a donation.
+                            </p>
+                          )}
+                          {!review.decision && review.pending_children > 0 && (
+                            <p className="help-text">
+                              Resolve {review.pending_children} linked review(s) before this one.
+                            </p>
+                          )}
+                          {!review.decision &&
+                            (review.opened_by === userId ||
+                              review.investigated_by === userId) && (
+                              <p className="help-text">
+                                Dual-control rule: A different administrator must authorize this decision.
+                              </p>
+                            )}
+                          <div className="cu-action-row">
+                            {!review.decision &&
+                              !review.investigated_by &&
+                              permissions.investigate &&
+                              review.subject_user_id !== userId && (
+                                <button
+                                  type="button"
+                                  className="btn btn-primary btn-sm"
+                                  disabled={pending}
+                                  onClick={() => investigate(review)}
+                                >
+                                  Record investigation
+                                </button>
+                              )}
+                            {canResolveReview(review, userId, permissions.administer) && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  disabled={pending}
+                                  onClick={() => resolve(review, 'RELEASE')}
+                                >
+                                  Release hold
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-primary btn-sm"
+                                  disabled={pending}
+                                  onClick={() => resolve(review, 'CORRECT')}
+                                >
+                                  Approve correction
+                                </button>
+                              </>
+                            )}
+                            {review.wallet_id && (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                disabled={pending}
+                                onClick={() => {
+                                  setTracing(review);
+                                  setTransferPage(1);
+                                }}
+                              >
+                                Trace donations
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </section>
+                    );
+                  })}
+                </div>
               )}
-              <Pages
-                page={reviewPage}
-                total={reviews.data.total}
-                setPage={(page) => {
-                  setReviewPage(page);
-                  setTracing(null);
-                }}
-                pending={pending}
-              />
+
+              {reviews.data.total > 10 && (
+                <Pages
+                  page={reviewPage}
+                  total={reviews.data.total}
+                  setPage={(page) => {
+                    setReviewPage(page);
+                    setTracing(null);
+                  }}
+                  pending={pending}
+                />
+              )}
             </>
           )}
+
           {traceReview && (
-            <section className="glass-panel detail-panel" aria-label="Linked donations">
-              <div className="section-heading">
-                <h3>Linked donations</h3>
-                <button className="btn btn-secondary" onClick={() => setTracing(null)}>
-                  Close donations
-                </button>
-              </div>
-              <p>
-                These are actual transfers to investigate. A transfer alone does not establish
-                fraud.
-              </p>
-              <Feedback error={transfers.error} loading={transfers.loading} />
-              {transfers.data?.data.map((transfer) => (
-                <div className="document-row" key={transfer.source_entry_id}>
+            <section className="na-card cu-section-card" aria-label="Linked donations">
+              <header className="cu-card-head">
+                <div className="cu-head-left">
+                  <span className="cu-head-icon is-blue" aria-hidden="true">
+                    <Icon name="arrowRight" size={18} />
+                  </span>
                   <div>
-                    <strong>{transfer.recipient_label}</strong>
-                    <p>
-                      {creditLabel(transfer.amount)} credits · {transfer.organization_name} ·{' '}
-                      {indiaTime(transfer.created_at)}
-                    </p>
+                    <h3>Linked Donations</h3>
+                    <p>Outbound transfers from this wallet for investigation</p>
                   </div>
-                  {!traceReview.decision &&
-                    transfer.review_organization_id === organizationId &&
-                    Number(traceReview.unallocated_amount) > 0 && (
-                      <button
-                        className="btn btn-secondary"
-                        disabled={pending}
-                        onClick={() =>
-                          reviewSource(
-                            {
-                              id: transfer.source_entry_id,
-                              maximum: Math.min(
-                                Number(transfer.amount),
-                                Number(traceReview.unallocated_amount),
-                              ),
-                              label: transfer.recipient_label,
-                            },
-                            traceReview.id,
-                          )
-                        }
-                      >
-                        Review transfer
-                      </button>
-                    )}
-                  {transfer.review_organization_id !== organizationId && (
-                    <p className="help-text">
-                      Requires review by {transfer.organization_name} staff.
-                    </p>
-                  )}
                 </div>
-              ))}
-              {transfers.data && !transfers.data.data.length && (
-                <p className="empty-state">No linked donations on this page.</p>
-              )}
-              <div className="pagination">
                 <button
-                  className="btn btn-secondary"
-                  disabled={pending || transferPage <= 1}
-                  onClick={() => setTransferPage((p) => p - 1)}
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setTracing(null)}
                 >
-                  Previous transfers
+                  Close
                 </button>
-                <span>Page {transferPage}</span>
-                <button
-                  className="btn btn-secondary"
-                  disabled={pending || !transfers.data || transfers.data.data.length < 10}
-                  onClick={() => setTransferPage((p) => p + 1)}
-                >
-                  Next transfers
-                </button>
+              </header>
+              <div className="cu-card-body">
+                <Feedback error={transfers.error} loading={transfers.loading} />
+                {transfers.data?.data.map((transfer) => (
+                  <div className="document-row mbr-doc-row" key={transfer.source_entry_id}>
+                    <div>
+                      <strong>{transfer.recipient_label}</strong>
+                      <div className="help-text">
+                        {creditLabel(transfer.amount)} credits · {transfer.organization_name} ·{' '}
+                        {indiaTime(transfer.created_at)}
+                      </div>
+                    </div>
+                    {!traceReview.decision &&
+                      transfer.review_organization_id === organizationId &&
+                      Number(traceReview.unallocated_amount) > 0 && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={pending}
+                          onClick={() =>
+                            reviewSource(
+                              {
+                                id: transfer.source_entry_id,
+                                maximum: Math.min(
+                                  Number(transfer.amount),
+                                  Number(traceReview.unallocated_amount),
+                                ),
+                                label: transfer.recipient_label,
+                              },
+                              traceReview.id,
+                            )
+                          }
+                        >
+                          Review transfer
+                        </button>
+                      )}
+                    {transfer.review_organization_id !== organizationId && (
+                      <span className="help-text">
+                        Requires review by {transfer.organization_name} staff.
+                      </span>
+                    )}
+                  </div>
+                ))}
+                {transfers.data && !transfers.data.data.length && (
+                  <p className="help-text">No linked donations on this page.</p>
+                )}
               </div>
             </section>
           )}
-        </>
+        </div>
       )}
     </div>
   );

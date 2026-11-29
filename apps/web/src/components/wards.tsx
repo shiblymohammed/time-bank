@@ -297,63 +297,111 @@ export function WardNocSection({
       successMessage: () => (status === 'APPROVED' ? 'NOC accepted.' : 'NOC not accepted.'),
     });
 
+  const nocBadgeTone =
+    noc?.status === 'APPROVED'
+      ? 'is-active'
+      : noc?.status === 'PENDING'
+        ? 'is-paused'
+        : noc?.status === 'REJECTED'
+          ? 'is-inactive'
+          : 'is-draft';
+  const nocBadgeText = noc ? NOC_STATUS[noc.status] : 'Awaiting upload';
+
   return (
-    <section className="drawer-section">
-      <h3>Ward and NOC</h3>
-      {ward ? (
-        <p>
-          {wardLabel(ward)}
-          <span className="help-text">
-            {' '}
-            · {TITLE[ward.representativeTitle]} {ward.representativeName}
-            {ward.representativePhone ? ` · ${ward.representativePhone}` : ''}
+    <section className="drawer-section mbr-section-card">
+      <div className="mbr-card-head">
+        <div className="mbr-card-title">
+          <span className="mbr-card-icon is-blue" aria-hidden="true">
+            <Icon name="mapPin" size={16} />
           </span>
-        </p>
-      ) : (
-        <p className="help-text">No ward chosen yet.</p>
-      )}
-      {!noc ? (
-        <p className="help-text">
-          No NOC sent yet. The membership can be approved once the member uploads one.
-        </p>
-      ) : (
-        <div className="document-row">
           <div>
-            NOC: <strong>{NOC_STATUS[noc.status]}</strong>
-            <div className="help-text">
-              Sent {indiaTime(noc.uploadedAt)}
-              {noc.sizeBytes ? ` · ${Math.max(1, Math.round(noc.sizeBytes / 1024))} KB` : ''}
-              {noc.contentType === 'application/pdf' ? ' · PDF' : ' · photo'}
-            </div>
-            {noc.notes && <div className="help-text">Note: {noc.notes}</div>}
-            {noc.wardId && ward && noc.wardId !== ward.id && (
-              <div className="error-message">This NOC was sent for a different ward.</div>
-            )}
+            <h3>Ward &amp; NOC Verification</h3>
+            <p>Municipal ward assignment and councillor / ward member NOC</p>
           </div>
-          <div className="action-row">
-            <button
-              className="btn btn-sm btn-secondary"
-              onClick={() =>
-                openFile(
-                  `/organizations/${organizationId}/memberships/documents/${noc.id}/file`,
-                ).catch((cause) => {
-                  if (cause instanceof ApiError && cause.status === 401) onExpired();
-                  else setError(cause instanceof Error ? cause.message : 'Could not open the file');
-                })
-              }
-            >
-              Open NOC
-            </button>
-            {canReview && noc.status === 'PENDING' && (
+        </div>
+        <span className={`sc-status-pill ${nocBadgeTone}`}>
+          <i aria-hidden="true" /> {nocBadgeText}
+        </span>
+      </div>
+
+      <div className="mbr-checklist">
+        <div className="mbr-check-row">
+          <span className={`mbr-check-dot ${ward ? 'is-done' : 'is-empty'}`} aria-hidden="true">
+            <Icon name={ward ? 'check' : 'organizations'} size={14} />
+          </span>
+          <div className="mbr-check-copy">
+            <strong>{ward ? wardLabel(ward) : 'No ward selected yet'}</strong>
+            <span>
+              {ward
+                ? `${TITLE[ward.representativeTitle]}: ${ward.representativeName}${ward.representativePhone ? ` · ${ward.representativePhone}` : ''}`
+                : 'Applicant has not chosen a municipal ward in the app yet.'}
+            </span>
+          </div>
+        </div>
+
+        <div className="mbr-check-row">
+          <span
+            className={`mbr-check-dot ${noc?.status === 'APPROVED' ? 'is-done' : noc ? 'is-pending' : 'is-empty'}`}
+            aria-hidden="true"
+          >
+            <Icon name={noc?.status === 'APPROVED' ? 'check' : 'audit'} size={14} />
+          </span>
+          <div className="mbr-check-copy">
+            {!noc ? (
               <>
-                <button className="btn btn-sm btn-secondary" onClick={() => review('REJECTED')}>
-                  Ask for a new NOC
-                </button>
+                <strong>No Ward NOC uploaded yet</strong>
+                <span>
+                  Once the applicant uploads a signed NOC in the mobile app, you can inspect and approve it here.
+                </span>
+              </>
+            ) : (
+              <>
+                <strong>Signed NOC ({NOC_STATUS[noc.status]})</strong>
+                <span>
+                  Uploaded {indiaTime(noc.uploadedAt)}
+                  {noc.sizeBytes ? ` · ${Math.max(1, Math.round(noc.sizeBytes / 1024))} KB` : ''}
+                  {noc.contentType === 'application/pdf' ? ' · PDF document' : ' · Photo'}
+                </span>
+                {noc.notes && <span className="mbr-noc-note">Note: {noc.notes}</span>}
+                {noc.wardId && ward && noc.wardId !== ward.id && (
+                  <span className="mbr-noc-mismatch">
+                    Warning: This NOC was uploaded for a different ward.
+                  </span>
+                )}
               </>
             )}
           </div>
+
+          {noc && (
+            <div className="mbr-check-actions">
+              <button
+                type="button"
+                className="btn btn-sm btn-secondary"
+                onClick={() =>
+                  openFile(
+                    `/organizations/${organizationId}/memberships/documents/${noc.id}/file`,
+                  ).catch((cause) => {
+                    if (cause instanceof ApiError && cause.status === 401) onExpired();
+                    else setError(cause instanceof Error ? cause.message : 'Could not open the file');
+                  })
+                }
+              >
+                Open NOC
+              </button>
+              {canReview && noc.status === 'PENDING' && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-secondary sc-deactivate-btn"
+                  onClick={() => review('REJECTED')}
+                >
+                  Request new NOC
+                </button>
+              )}
+            </div>
+          )}
         </div>
-      )}
+      </div>
+
       {error && <p className="error-message">{error}</p>}
     </section>
   );

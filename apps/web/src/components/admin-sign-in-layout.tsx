@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Icon } from './icons';
+import { BrandMark, Icon } from './icons';
 
 type Theme = 'light' | 'dark';
 
@@ -25,8 +25,7 @@ export function AdminSignInLayout({
       <div className="admin-login-card">
         <section className="admin-login-form" aria-labelledby="admin-login-title">
           <div className="admin-login-brand">
-            <span className="admin-login-mark"><Icon name="clock" size={23} /></span>
-            <span>Time Bank</span>
+            <BrandMark size={34} variant="full" />
           </div>
           {children}
           <p className="admin-login-help">Need help signing in? Contact your administrator.</p>

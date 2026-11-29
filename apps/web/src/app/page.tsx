@@ -35,7 +35,7 @@ const Reports = dynamic(() => import('@/components/reports').then((module) => mo
 const ActivityTrend = dynamic(() => import('@/components/dashboard-charts').then((module) => module.ActivityTrend), {
   loading: () => <AdminLoading>Loading section.</AdminLoading>,
 });
-const OrganizationReadiness = dynamic(() => import('@/components/dashboard-charts').then((module) => module.OrganizationReadiness), {
+const CommunitySnapshot = dynamic(() => import('@/components/dashboard-charts').then((module) => module.CommunitySnapshot), {
   loading: () => <AdminLoading>Loading section…</AdminLoading>,
 });
 const CoordinatorRequests = dynamic(() => import('@/components/coordinator-requests').then((module) => module.CoordinatorRequests), {
@@ -505,7 +505,7 @@ function OrganizationScopeSelect({
           </small>
         </span>
         <span className="scope-chevron">
-          <Icon name="chevronRight" />
+          <Icon name="chevronDown" />
         </span>
       </button>
       {open && (
@@ -960,6 +960,7 @@ export default function AdminDashboard(): React.JSX.Element {
     [tenant, setTenant] = useState('GLOBAL');
   const [attentionCase, setAttentionCase] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const notificationsTrigger = useRef<HTMLButtonElement>(null);
   const [notifications, setNotifications] = useState<AdminNotification[]>([]);
@@ -977,7 +978,21 @@ export default function AdminDashboard(): React.JSX.Element {
     [eventType, setEventType] = useState(''),
     [revision, setRevision] = useState(0),
     [managed, setManaged] = useState<string | null>(null),
-    [wardsFor, setWardsFor] = useState<{ id: string; name: string } | null>(null);
+    [wardsFor, setWardsFor] = useState<{ id: string; name: string } | null>(null),
+    [orgSearch, setOrgSearch] = useState(''),
+    [orgStatusFilter, setOrgStatusFilter] = useState<'ALL' | 'ACTIVE' | 'DRAFT' | 'PAUSED'>('ALL'),
+    [orgTypeFilter, setOrgTypeFilter] = useState('ALL'),
+    [orgViewMode, setOrgViewMode] = useState<'cards' | 'table'>('cards'),
+    [orgMenu, setOrgMenu] = useState<{
+      orgId: string;
+      top?: number;
+      bottom?: number;
+      right: number;
+    } | null>(null),
+    [memberRoleFilter, setMemberRoleFilter] = useState('ALL'),
+    [memberNocFilter, setMemberNocFilter] = useState('ALL'),
+    [memberVerifiedOnly, setMemberVerifiedOnly] = useState(false),
+    [drawerTab, setDrawerTab] = useState<'application' | 'roles'>('application');
   const [loading, setLoading] = useState(false),
     [pending, setPending] = useState(false),
     [error, setError] = useState(''),
@@ -1054,6 +1069,154 @@ export default function AdminDashboard(): React.JSX.Element {
   const shownOrgs = organizations.filter(
     (organization) => tenant === 'GLOBAL' || organization.id === tenant,
   );
+  const activeOrgsCount = shownOrgs.filter((o) => o.status === 'ACTIVE').length;
+  const draftOrgsCount = shownOrgs.filter((o) => o.status === 'DRAFT').length;
+  const pausedOrgsCount = shownOrgs.filter(
+    (o) => o.status !== 'ACTIVE' && o.status !== 'DRAFT',
+  ).length;
+  const inactiveOrgsCount = shownOrgs.length - activeOrgsCount;
+  const totalWardsCount =
+    shownOrgs.length > 0 &&
+    shownOrgs.every(
+      (organization) =>
+        wardCounts[organization.id] !== undefined && wardCounts[organization.id] !== null,
+    )
+      ? shownOrgs.reduce((total, organization) => total + (wardCounts[organization.id] ?? 0), 0)
+      : null;
+  const hasOrgFilters = Boolean(
+    orgSearch.trim() || orgStatusFilter !== 'ALL' || orgTypeFilter !== 'ALL',
+  );
+  const filteredOrgs = shownOrgs.filter((organization) => {
+    const matchesStatus =
+      orgStatusFilter === 'ALL' ||
+      (orgStatusFilter === 'ACTIVE' && organization.status === 'ACTIVE') ||
+      (orgStatusFilter === 'DRAFT' && organization.status === 'DRAFT') ||
+      (orgStatusFilter === 'PAUSED' &&
+        organization.status !== 'ACTIVE' &&
+        organization.status !== 'DRAFT');
+    const matchesType = orgTypeFilter === 'ALL' || organization.type === orgTypeFilter;
+    const q = orgSearch.trim().toLowerCase();
+    if (!q) return matchesStatus && matchesType;
+    const hay =
+      `${organization.name} ${organization.code} ${organization.district} ${label(organization.type)} ${organization.branding?.appDisplayName ?? ''}`.toLowerCase();
+    return matchesStatus && matchesType && hay.includes(q);
+  });
+  const focusedOrg =
+    organizations.find((o) => o.id === (managed ?? wardsFor?.id ?? '')) ?? null;
+  const menuOrg = orgMenu ? organizations.find((o) => o.id === orgMenu.orgId) ?? null : null;
+  const pendingMembersOnPage = view.memberships.filter((m) =>
+    ['APPLIED', 'PENDING_REVIEW'].includes(m.status),
+  ).length;
+  const activeMembersOnPage = view.memberships.filter((m) => m.status === 'APPROVED').length;
+  const verifiedMembersOnPage = view.memberships.filter(
+    (m) => m.user?.verifiedIdentity?.verificationStatus === 'VERIFIED',
+  ).length;
+  const hasMemberFilters = Boolean(
+    status ||
+      searchText.trim() ||
+      memberRoleFilter !== 'ALL' ||
+      memberNocFilter !== 'ALL' ||
+      memberVerifiedOnly,
+  );
+  const filteredMemberships = view.memberships.filter((member) => {
+    if (
+      memberVerifiedOnly &&
+      member.user?.verifiedIdentity?.verificationStatus !== 'VERIFIED'
+    ) {
+      return false;
+    }
+    if (memberRoleFilter !== 'ALL') {
+      const activeRoles = member.roleGrants
+        .filter((grant) => grant.status === 'ACTIVE')
+        .map((grant) => grant.role);
+      if (memberRoleFilter === 'NONE' && activeRoles.length > 0) return false;
+      if (memberRoleFilter !== 'NONE' && !activeRoles.includes(memberRoleFilter)) return false;
+    }
+    if (memberNocFilter !== 'ALL') {
+      if (memberNocFilter === 'NONE' && member.nocStatus) return false;
+      if (memberNocFilter !== 'NONE' && member.nocStatus !== memberNocFilter) return false;
+    }
+    return true;
+  });
+
+  useEffect(() => {
+    if (!orgMenu) return;
+    const close = () => setOrgMenu(null);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOrgMenu(null);
+    };
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [orgMenu]);
+
+  function toggleOrgMenu(orgId: string, trigger: HTMLButtonElement) {
+    if (orgMenu?.orgId === orgId) {
+      setOrgMenu(null);
+      return;
+    }
+    const rect = trigger.getBoundingClientRect();
+    const right = Math.max(16, window.innerWidth - rect.right);
+    const spaceBelow = window.innerHeight - rect.bottom;
+    if (spaceBelow < 280 && rect.top > 280) {
+      setOrgMenu({ orgId, bottom: window.innerHeight - rect.top + 6, right });
+    } else {
+      setOrgMenu({ orgId, top: rect.bottom + 6, right });
+    }
+  }
+
+  function openBrandingEditor(organization: Organization) {
+    setOrgMenu(null);
+    openAction({
+      title: `Edit branding: ${organization.name}`,
+      submitLabel: 'Save branding',
+      fields: [
+        {
+          key: 'appDisplayName',
+          label: 'App display name',
+          value: organization.branding?.appDisplayName ?? organization.name,
+        },
+        {
+          key: 'primaryColor',
+          label: 'Primary color',
+          type: 'color',
+          value: organization.branding?.primaryColor ?? '#2F63E6',
+        },
+        {
+          key: 'secondaryColor',
+          label: 'Secondary color',
+          type: 'color',
+          value: organization.branding?.secondaryColor ?? '#F59E0B',
+        },
+      ],
+      submit: (values) =>
+        backend(`/v1/organizations/${organization.id}/branding`, 'PUT', values),
+    });
+  }
+
+  function openStatusEditor(organization: Organization) {
+    setOrgMenu(null);
+    openAction({
+      title: `Change status: ${organization.name}`,
+      submitLabel: 'Update status',
+      fields: [
+        {
+          key: 'status',
+          label: 'Status',
+          options: ['ACTIVE', 'DRAFT', 'SUSPENDED', 'ARCHIVED'],
+          value: organization.status,
+        },
+        { key: 'reason', label: 'Reason for status change' },
+      ],
+      submit: (values) =>
+        backend(`/admin/organizations/${organization.id}/status`, 'PATCH', values),
+    });
+  }
   useEffect(() => {
     if (!profile || needsStaffCode(profile)) return;
     try {
@@ -1213,22 +1376,34 @@ export default function AdminDashboard(): React.JSX.Element {
       const query = new URLSearchParams({ limit: '20', offset: String(offset) });
       if (tab === 'overview' && isGlobal) {
         const scope = tenant === 'GLOBAL' ? '' : '&organizationId=' + encodeURIComponent(tenant);
-        const [metrics, activity] = await Promise.allSettled([
+        const [metrics, activity, pendingQueue] = await Promise.allSettled([
           backend<Metrics>('/admin/overview', 'GET', undefined, controller.signal),
           backend<{ events: Audit[] }>(
-            '/admin/audit-logs?limit=5&offset=0' + scope, 'GET', undefined, controller.signal,
+            '/admin/audit-logs?limit=6&offset=0' + scope, 'GET', undefined, controller.signal,
           ),
+          tenant !== 'GLOBAL'
+            ? backend<{ memberships: Membership[]; total: number }>(
+                `/organizations/${tenant}/memberships?status=APPLIED&limit=4&offset=0`,
+                'GET',
+                undefined,
+                controller.signal,
+              )
+            : Promise.resolve({ memberships: [] as Membership[], total: 0 }),
         ]);
         if (controller.signal.aborted) return;
         if (
           (metrics.status === 'rejected' && metrics.reason instanceof ApiError && metrics.reason.status === 401) ||
-          (activity.status === 'rejected' && activity.reason instanceof ApiError && activity.reason.status === 401)
+          (activity.status === 'rejected' && activity.reason instanceof ApiError && activity.reason.status === 401) ||
+          (pendingQueue.status === 'rejected' && pendingQueue.reason instanceof ApiError && pendingQueue.reason.status === 401)
         ) {
           expired();
           return;
         }
         if (metrics.status === 'fulfilled') next.metrics = metrics.value;
         else setError('Could not load platform totals.');
+        if (pendingQueue.status === 'fulfilled') {
+          next.memberships = pendingQueue.value.memberships;
+        }
         let retainActivity = false;
         if (activity.status === 'fulfilled') {
           next.events = activity.value.events;
@@ -1382,6 +1557,7 @@ export default function AdminDashboard(): React.JSX.Element {
   }
   async function review(member: Pick<Membership, 'id' | 'organizationId'>) {
     closeMembershipReview();
+    setDrawerTab('application');
     const controller = new AbortController();
     membershipReview.current = controller;
     const current = epoch.current;
@@ -1453,17 +1629,25 @@ export default function AdminDashboard(): React.JSX.Element {
       <aside
         className="sidebar"
         data-menu-open={menuOpen}
+        data-collapsed={sidebarCollapsed}
         inert={action !== null || detail !== null || notificationsOpen}
       >
         <div className="brand-badge modern-brand-badge">
-          <div className="brand-icon">
-            <BrandMark size={36} />
-          </div>
-          <div className="brand-info">
-            <div className="brand-title">Indian Time Bank</div>
-            <div className="brand-subtitle">{profileRole}</div>
+          <div className="brand-lockup">
+            <BrandMark size={30} variant={sidebarCollapsed ? 'mark' : 'full'} />
           </div>
         </div>
+        <button
+          className="sidebar-collapse-toggle"
+          type="button"
+          aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          aria-expanded={!sidebarCollapsed}
+          aria-controls="dashboard-navigation"
+          onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
+        >
+          <Icon name={sidebarCollapsed ? 'chevronRight' : 'chevronLeft'} size={14} />
+        </button>
         <button
           className="sidebar-menu-toggle"
           type="button"
@@ -1534,13 +1718,24 @@ export default function AdminDashboard(): React.JSX.Element {
             );
           })}
         </nav>
+        <div className="sidebar-bottom">
+          <div className="sidebar-account" aria-label="Signed-in account">
+            <span
+              className="sidebar-account-avatar"
+              title={`${profileRole}${phone(profile.phoneE164) ? ` · ${phone(profile.phoneE164)}` : ''}`}
+            >
+              <Icon name="user" size={17} />
+            </span>
+            <span className="sidebar-account-details">
+              <strong>{profileRole}</strong>
+              <small>{phone(profile.phoneE164)}</small>
+            </span>
+          </div>
+        </div>
       </aside>
       <div className="main-wrapper" inert={action !== null || detail !== null || notificationsOpen}>
-        <header
-          className={`top-bar admin-topbar ${['restrictions', 'closures', 'phone-recoveries'].includes(tab) ? 'governance-topbar' : ''}`}
-        >
+        <header className="top-bar admin-topbar">
           <div className="top-bar-inner admin-unified-toolbar">
-            <AdminPageSearch pages={tabs} disabled={pending || action !== null || detail !== null || notificationsOpen} onSelect={changeTab} />
             <div className="top-actions">
               <div className="scope-label">
                 <span id="organization-scope-label" className="sr-only">Organization scope</span>
@@ -1564,42 +1759,69 @@ export default function AdminDashboard(): React.JSX.Element {
                   />
                 )}
               </div>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                disabled={pending || loading || directoryLoading}
-                onClick={refreshDashboard}
-                aria-label="Refresh data"
-                title="Refresh data"
-              >
-                <Icon name="refresh" />
-              </button>
-              <AdminThemeButton theme={theme ?? 'light'} onChange={setTheme} />
-              <button
-                className="modern-bell-btn"
-                ref={notificationsTrigger}
-                type="button"
-                title="Notifications"
-                aria-label="Notifications"
-                aria-expanded={notificationsOpen}
-                onClick={() => setNotificationsOpen(true)}
-              >
-                <Icon name="bell" />
-                {!isGlobal && notifications.length > 0 && <span className="bell-red-badge" />}
-              </button>
-              <AdminProfileDropdown role={profileRole} phone={phone(profile.phoneE164)} pending={pending} onSignOut={signOut} />
             </div>
+            <AdminPageSearch pages={tabs} disabled={pending || action !== null || detail !== null || notificationsOpen} onSelect={changeTab} />
+            <button
+              type="button"
+              className="topbar-icon-button"
+              disabled={pending || loading || directoryLoading}
+              onClick={refreshDashboard}
+              aria-label="Refresh data"
+              title="Refresh data"
+            >
+              <Icon name="refresh" size={18} />
+            </button>
+            <AdminThemeButton theme={theme ?? 'light'} onChange={setTheme} />
+            <button
+              className="topbar-icon-button topbar-notifications-button"
+              ref={notificationsTrigger}
+              type="button"
+              title="Notifications"
+              aria-label="Notifications"
+              aria-expanded={notificationsOpen}
+              onClick={() => setNotificationsOpen(true)}
+            >
+              <Icon name="bell" size={18} />
+              {!isGlobal && notifications.length > 0 && <span className="bell-red-badge" />}
+            </button>
+            <AdminProfileDropdown role={profileRole} phone={phone(profile.phoneE164)} pending={pending} onSignOut={signOut} />
           </div>
         </header>
         <main className="content-body" aria-busy={loading || pending || directoryLoading}>
-          <div className={`page-title admin-content-heading${tab === 'overview' || tab === 'attention' ? ' workspace-heading' : ''}`}>
+          <div className="page-title admin-content-heading workspace-heading">
             <div>
-              <h1>{tab === 'overview' ? 'Platform overview' : page?.text}</h1>
-              <p>{tab === 'overview' ? 'Review pending work and track participation across municipalities.' : page?.description}</p>
+              <span className="overview-eyebrow">
+                {tab === 'overview'
+                  ? 'Platform overview'
+                  : page?.group || `${profileRole} workspace`}
+              </span>
+              <h1>{tab === 'overview' ? 'Welcome back' : page?.text}</h1>
+              <p>
+                {tab === 'overview'
+                  ? 'Review pending work and track participation across municipalities.'
+                  : page?.description}
+              </p>
             </div>
-            {tab === 'overview' && (
-              <span className="workspace-scope"><Icon name="globe" size={15} /> Platform-wide totals</span>
-            )}
+            <div className="workspace-heading-pills">
+              <span className="workspace-role-pill">
+                <Icon
+                  name={
+                    isGlobal
+                      ? 'crown'
+                      : profileRole === 'Merchant'
+                        ? 'wallet'
+                        : 'safety'
+                  }
+                  size={13}
+                />
+                {profileRole}
+              </span>
+              <span className="workspace-scope">
+                <Icon name={selectedOrg ? 'organizations' : 'globe'} size={15} />{' '}
+                {selectedOrg?.name ??
+                  (tab === 'overview' ? 'Platform-wide totals' : 'All organizations')}
+              </span>
+            </div>
           </div>
           {showDashboardErrors && (directoryError || error) && (
             <div className="super-dashboard-error">
@@ -1630,139 +1852,392 @@ export default function AdminDashboard(): React.JSX.Element {
             </AdminLoading>
           )}
           {tab === 'overview' && isGlobal && (
-            <div className="super-overview">
-              {view.metrics && <>
-              <section aria-labelledby="reviews-title">
-                <div className="super-section-heading">
-                  <h2 id="reviews-title">Awaiting review</h2>
-                </div>
-                <div className="super-review-grid">
-                  <button type="button" className="super-review" data-accent="warning" onClick={() => {
-                    changeTab(tenant === 'GLOBAL' ? 'organizations' : 'memberships');
-                    if (tenant !== 'GLOBAL') setStatus('APPLIED');
-                  }}>
-                    <span className="super-icon-tile"><Icon name="memberships" /></span>
-                    <span>
-                      <strong>Pending memberships</strong>
-                      <span className="super-card-meta">{tenant === 'GLOBAL' ? 'Choose an organization to review' : 'Open the selected organization’s queue'}</span>
-                    </span>
-                    <strong className="super-review-count">{view.metrics.pendingMemberships.toLocaleString('en-IN')}</strong>
-                    <Icon name="chevronRight" size={16} />
-                  </button>
-                  <button type="button" className="super-review" disabled={!nextApproval || pending} onClick={() => {
-                    if (!nextApproval) return;
-                    setTenant(nextApproval.organizationId);
-                    changeTab('memberships');
-                    void review({ id: nextApproval.membershipId, organizationId: nextApproval.organizationId });
-                  }}>
-                    <span className="super-icon-tile"><Icon name="safety" /></span>
-                    <span>
-                      <strong>Super Admin approvals</strong>
-                      <span className="super-card-meta">{nextApproval ? 'Open next application' : 'No applications available to review'}</span>
-                    </span>
-                    <strong className="super-review-count">{view.metrics.pendingSuperAdminCount.toLocaleString('en-IN')}</strong>
-                    {nextApproval && <Icon name="chevronRight" size={16} />}
-                  </button>
-                </div>
-              </section>
+            <div className="ov-dashboard">
+              {view.metrics && (() => {
+                const metrics = view.metrics;
+                const initials = (name?: string | null) =>
+                  name?.trim()
+                    ? name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? '').join('')
+                    : '';
+                const pendingMembers = view.memberships.filter((m) => ['APPLIED', 'PENDING_REVIEW'].includes(m.status));
+                const applicantNames = [
+                  ...pendingMembers.map((m) => m.user?.fullName),
+                  ...metrics.pendingSuperAdmins.map((a) => a.fullName),
+                ];
+                const totalPending = metrics.pendingMemberships + metrics.pendingSuperAdminCount;
+                const shownAvatars = Math.min(Math.max(metrics.pendingMemberships, 0), 3);
+                const extraAvatars = Math.max(0, metrics.pendingMemberships - shownAvatars);
+                const walletPct = metrics.totalUsers > 0
+                  ? Math.min(100, Math.round((metrics.totalUniversalWallets / metrics.totalUsers) * 100))
+                  : 0;
+                const openMembershipsQueue = () => {
+                  changeTab(tenant === 'GLOBAL' ? 'organizations' : 'memberships');
+                  if (tenant !== 'GLOBAL') setStatus('APPLIED');
+                };
 
-              <section aria-labelledby="participation-title">
-                <div className="super-section-heading">
-                  <h2 id="participation-title">Platform participation</h2>
-                </div>
-                <div className="super-kpi-grid">
-                  {([
-                    {
-                      name: 'Registered Users',
-                      val: view.metrics.totalUsers,
-                      icon: 'users',
-                      pill: 'Registered accounts',
+                const peopleRows: {
+                  key: string;
+                  name: string;
+                  subtitle: string;
+                  initialsText: string;
+                  onAction: () => void;
+                }[] = [
+                  ...metrics.pendingSuperAdmins.slice(0, 2).map((applicant) => ({
+                    key: `sa-${applicant.membershipId}`,
+                    name: applicant.fullName ?? phone(applicant.phoneE164 ?? undefined) ?? 'Super Admin applicant',
+                    subtitle: `Admin approval · ${applicant.organizationName ?? 'Municipality'}`,
+                    initialsText: initials(applicant.fullName),
+                    onAction: () => {
+                      setTenant(applicant.organizationId);
+                      changeTab('memberships');
+                      void review({ id: applicant.membershipId, organizationId: applicant.organizationId });
                     },
-                    {
-                      name: 'Organizations',
-                      val: view.metrics.totalOrganizations,
-                      icon: 'organizations',
-                      pill: 'All statuses',
+                  })),
+                  ...pendingMembers.slice(0, 3).map((member) => ({
+                    key: `mem-${member.id}`,
+                    name: member.user?.fullName ?? phone(member.user?.phoneE164) ?? 'Member applicant',
+                    subtitle: `${member.requestedRole ? label(member.requestedRole) : 'Membership'} · Pending review`,
+                    initialsText: initials(member.user?.fullName),
+                    onAction: () => {
+                      changeTab('memberships');
+                      setStatus('APPLIED');
+                      void review({ id: member.id, organizationId: member.organizationId });
                     },
-                    {
-                      name: 'Active Organizations',
-                      val: view.metrics.activeOrganizations,
-                      icon: 'check',
-                      pill: view.metrics.totalOrganizations > 0
-                        ? Math.round(view.metrics.activeOrganizations / view.metrics.totalOrganizations * 100) + '% of organizations'
-                        : 'No registered organizations',
-                    },
-                    {
-                      name: 'Time Wallets',
-                      val: view.metrics.totalUniversalWallets,
-                      icon: 'wallet',
-                      pill: 'Universal ledger',
-                    },
-                    {
-                      name: 'Time Credits',
-                      val: view.metrics.totalBalanceCredits,
-                      icon: 'clock',
-                      pill: 'Credits in circulation',
-                    },
-                  ] satisfies { name: string; val: number; icon: IconName; pill: string }[]).map((kpi) => {
-                    const contents = <>
-                      <span className="super-icon-tile"><Icon name={kpi.icon} size={18} /></span>
-                      <span className="super-kpi-label">{kpi.name}</span>
-                      <strong>{kpi.val.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</strong>
-                      <span className="super-card-meta">{kpi.pill}</span>
-                    </>;
-                    return kpi.name === 'Organizations' && tenant === 'GLOBAL' ? (
-                      <button key={kpi.name} type="button" className="super-kpi" data-accent={kpi.icon} onClick={() => changeTab('organizations')}>
-                        {contents}
-                      </button>
-                    ) : <div key={kpi.name} className="super-kpi" data-accent={kpi.icon}>{contents}</div>;
-                  })}
-                </div>
-              </section>
+                  })),
+                ].slice(0, 3);
 
-              <section aria-labelledby="trends-title">
-                <div className="super-section-heading">
-                  <h2 id="trends-title">Platform trends</h2>
-                </div>
-                <div className="super-chart-grid">
-                  <ActivityTrend points={view.metrics.activityTrend} />
-                  <OrganizationReadiness active={view.metrics.activeOrganizations} total={view.metrics.totalOrganizations} />
-                </div>
-              </section>
-              </>}
+                return <>
+                  <div className="ov-hero-row">
+                    <button
+                      type="button"
+                      className={`ov-hero-card ov-hero-primary${metrics.pendingMemberships > 0 ? ' is-urgent' : ''}`}
+                      onClick={openMembershipsQueue}
+                    >
+                      <span className="ov-hero-orbits" aria-hidden="true" />
+                      <div className="ov-hero-top">
+                        <span className="ov-live-pill">
+                          <i aria-hidden="true" />
+                          {metrics.pendingMemberships > 0 ? 'Action needed' : 'Queue clear'}
+                        </span>
+                        <span className="ov-hero-scope-group">
+                          <span className="ov-hero-scope">{selectedOrg ? selectedOrg.name : 'All orgs'}</span>
+                          <span className="ov-launch-circle" aria-hidden="true">
+                            <Icon name="arrowRight" size={14} />
+                          </span>
+                        </span>
+                      </div>
 
-              <section aria-labelledby="activity-title" className="super-activity">
-                <div className="super-activity-heading">
-                  <span className="super-icon-tile"><Icon name="clock" size={19} /></span>
-                  <div className="super-activity-title">
+                      <div className="ov-primary-center">
+                        <strong className="ov-hero-value">
+                          {metrics.pendingMemberships.toLocaleString('en-IN')}
+                        </strong>
+                        <span className="ov-primary-titles">
+                          <strong>Pending memberships</strong>
+                          <small>{tenant === 'GLOBAL' ? 'Choose a municipality to review' : 'Applications awaiting verification'}</small>
+                        </span>
+                      </div>
+
+                      <div className="ov-hero-dock">
+                        {metrics.pendingMemberships > 0 ? (
+                          <span className="ov-dock-left">
+                            <span className="ov-avatar-stack" aria-hidden="true">
+                              {Array.from({ length: shownAvatars }, (_, index) => (
+                                <span key={index} className="ov-stack-circle" data-tone={index}>
+                                  {initials(applicantNames[index]) || <Icon name="user" size={13} />}
+                                </span>
+                              ))}
+                              <span className="ov-stack-circle ov-stack-plus">
+                                {extraAvatars > 0 ? `+${extraAvatars}` : '+'}
+                              </span>
+                            </span>
+                            <span className="ov-dock-caption">
+                              {metrics.pendingMemberships === 1 ? '1 applicant' : `${metrics.pendingMemberships} applicants`}
+                            </span>
+                          </span>
+                        ) : (
+                          <span className="ov-hero-calm">No pending applications</span>
+                        )}
+                        <span className="ov-hero-chip">
+                          {metrics.pendingMemberships > 0 ? 'Review →' : 'Open'}
+                        </span>
+                      </div>
+                    </button>
+
+                    <div className="ov-hero-card ov-hero-surface">
+                      <div className="ov-hero-top">
+                        <span className="ov-hero-label">Time credits</span>
+                        <span className="ov-hero-mini-icon">
+                          <Icon name="clock" size={16} />
+                        </span>
+                      </div>
+                      <div className="ov-hero-inline-val">
+                        <strong className="ov-hero-value">
+                          {metrics.totalBalanceCredits.toLocaleString('en-IN', { maximumFractionDigits: 2 })}
+                        </strong>
+                        <span>hrs</span>
+                      </div>
+                      <div className="ov-progress-block">
+                        <div className="ov-progress-labels">
+                          <strong>Universal ledger</strong>
+                          <span>{metrics.totalUniversalWallets.toLocaleString('en-IN')} wallets</span>
+                        </div>
+                        <div className="ov-segments" aria-hidden="true">
+                          <span className="is-filled" />
+                          <span className={metrics.totalBalanceCredits > 0 ? 'is-accent' : ''} />
+                          <span className={walletPct >= 100 && metrics.totalUniversalWallets > 0 ? 'is-soft' : ''} />
+                        </div>
+                      </div>
+                    </div>
+
+                    <CommunitySnapshot
+                      users={metrics.totalUsers}
+                      wallets={metrics.totalUniversalWallets}
+                      credits={metrics.totalBalanceCredits}
+                      activeOrganizations={metrics.activeOrganizations}
+                    />
+                  </div>
+
+                  <div className="ov-main-row">
+                    <ActivityTrend
+                      points={metrics.activityTrend}
+                      totalCredits={metrics.totalBalanceCredits}
+                      totalUsers={metrics.totalUsers}
+                    />
+
+                    <section className="ov-card ov-nr-card" aria-labelledby="ov-queue-title">
+                      <header className="ov-nr-head">
+                        <div>
+                          <h2 id="ov-queue-title">Needs Review</h2>
+                          <p>
+                            {totalPending > 0
+                              ? `${totalPending} ${totalPending === 1 ? 'item' : 'items'} in verification queue`
+                              : 'Queue & verification summary'}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          className="ov-nr-more"
+                          title="Open review queue"
+                          aria-label="Open review queue"
+                          onClick={openMembershipsQueue}
+                        >
+                          •••
+                        </button>
+                      </header>
+
+                      <div className="ov-nr-summary" role="group" aria-label="Queue totals">
+                        <div>
+                          <span>Pending</span>
+                          <strong>{metrics.pendingMemberships.toLocaleString('en-IN')}</strong>
+                        </div>
+                        <div>
+                          <span>Admin</span>
+                          <strong>{metrics.pendingSuperAdminCount.toLocaleString('en-IN')}</strong>
+                        </div>
+                        <div>
+                          <span>Verified</span>
+                          <strong>{metrics.totalUniversalWallets.toLocaleString('en-IN')}</strong>
+                        </div>
+                      </div>
+
+                      <ol className="ov-nr-bars" role="list">
+                        <li>
+                          <button
+                            type="button"
+                            className="ov-nr-row"
+                            onClick={() => (peopleRows[0] ? peopleRows[0].onAction() : openMembershipsQueue())}
+                          >
+                            <div className="ov-nr-row-top">
+                              <span className="ov-nr-idx">1</span>
+                              <span className="ov-nr-label">Pending memberships</span>
+                              <strong className="ov-nr-val">{metrics.pendingMemberships.toLocaleString('en-IN')}</strong>
+                            </div>
+                            <p className="ov-nr-desc">
+                              {peopleRows[0]
+                                ? `Next in queue: ${peopleRows[0].name} · ${peopleRows[0].subtitle}`
+                                : tenant === 'GLOBAL'
+                                  ? 'Select a municipality to inspect and approve member applications.'
+                                  : 'Member applications waiting for coordinator verification.'}
+                            </p>
+                            <span className="ov-nr-track" aria-hidden="true">
+                              <span
+                                className="ov-nr-fill is-teal"
+                                style={{
+                                  width: `${metrics.pendingMemberships > 0 ? Math.min(92, Math.max(38, metrics.pendingMemberships * 28)) : 16}%`,
+                                }}
+                              />
+                            </span>
+                          </button>
+                        </li>
+
+                        <li>
+                          <button
+                            type="button"
+                            className="ov-nr-row"
+                            disabled={!nextApproval || pending}
+                            onClick={() => {
+                              if (!nextApproval) return;
+                              setTenant(nextApproval.organizationId);
+                              changeTab('memberships');
+                              void review({ id: nextApproval.membershipId, organizationId: nextApproval.organizationId });
+                            }}
+                          >
+                            <div className="ov-nr-row-top">
+                              <span className="ov-nr-idx">2</span>
+                              <span className="ov-nr-label">Super Admin approvals</span>
+                              <strong className="ov-nr-val">{metrics.pendingSuperAdminCount.toLocaleString('en-IN')}</strong>
+                            </div>
+                            <p className="ov-nr-desc">
+                              {nextApproval
+                                ? `Awaiting approval for ${nextApproval.fullName ?? nextApproval.organizationName ?? 'applicant'}.`
+                                : 'Dual-control elevated role requests across municipalities.'}
+                            </p>
+                            <span className="ov-nr-track" aria-hidden="true">
+                              <span
+                                className="ov-nr-fill is-purple"
+                                style={{
+                                  width: `${metrics.pendingSuperAdminCount > 0 ? Math.min(88, Math.max(34, metrics.pendingSuperAdminCount * 30)) : 22}%`,
+                                }}
+                              />
+                            </span>
+                          </button>
+                        </li>
+
+                        <li>
+                          <button
+                            type="button"
+                            className="ov-nr-row"
+                            onClick={() => changeTab('organizations')}
+                          >
+                            <div className="ov-nr-row-top">
+                              <span className="ov-nr-idx">3</span>
+                              <span className="ov-nr-label">Active municipalities</span>
+                              <strong className="ov-nr-val">{metrics.activeOrganizations.toLocaleString('en-IN')}</strong>
+                            </div>
+                            <p className="ov-nr-desc">
+                              Verified municipalities connected to the universal time-credit ledger.
+                            </p>
+                            <span className="ov-nr-track" aria-hidden="true">
+                              <span
+                                className="ov-nr-fill is-indigo"
+                                style={{
+                                  width: `${metrics.totalOrganizations > 0 ? Math.max(32, Math.round((metrics.activeOrganizations / metrics.totalOrganizations) * 78)) : 18}%`,
+                                }}
+                              />
+                            </span>
+                          </button>
+                        </li>
+                      </ol>
+                    </section>
+                  </div>
+
+                  <div className="ov-card ov-spark-strip" role="group" aria-label="Platform highlights">
+                    {([
+                      {
+                        key: 'users',
+                        badge: `${walletPct}%`,
+                        value: metrics.totalUsers.toLocaleString('en-IN'),
+                        caption: 'Registered users',
+                        tone: 'pink',
+                        stroke: '#d946ef',
+                        curve: 'M2,24 C16,8 28,8 40,18 C52,28 62,28 74,16 C84,7 94,14 106,24',
+                        onClick: undefined,
+                      },
+                      {
+                        key: 'credits',
+                        badge: 'hrs',
+                        value: metrics.totalBalanceCredits.toLocaleString('en-IN', { maximumFractionDigits: 2 }),
+                        caption: 'Time credits',
+                        tone: 'amber',
+                        stroke: '#f59e0b',
+                        curve: 'M2,18 C16,26 28,24 42,16 C56,9 68,26 82,14 C92,8 100,10 106,12',
+                        onClick: undefined,
+                      },
+                      {
+                        key: 'wallets',
+                        badge: '100%',
+                        value: metrics.totalUniversalWallets.toLocaleString('en-IN'),
+                        caption: 'Time wallets',
+                        tone: 'emerald',
+                        stroke: '#10b981',
+                        curve: 'M2,20 C16,29 28,22 42,14 C56,16 68,6 82,14 C92,22 100,14 106,10',
+                        onClick: undefined,
+                      },
+                      {
+                        key: 'orgs',
+                        badge: `${metrics.activeOrganizations}/${metrics.totalOrganizations}`,
+                        value: metrics.totalOrganizations.toLocaleString('en-IN'),
+                        caption: metrics.totalOrganizations === 1 ? 'Municipality' : 'Municipalities',
+                        tone: 'blue',
+                        stroke: '#3b82f6',
+                        curve: 'M2,22 C16,8 28,12 42,20 C56,22 68,28 82,14 C92,8 100,16 106,22',
+                        onClick: () => changeTab('organizations'),
+                      },
+                    ] as const).map((cell) => {
+                      const inner = (
+                        <>
+                          <span className="ov-spark-meta">
+                            <span className={`ov-spark-badge is-${cell.tone}`}>{cell.badge}</span>
+                            <strong>{cell.value}</strong>
+                            <small>{cell.caption}</small>
+                          </span>
+                          <svg className="ov-spark-svg" width="108" height="34" viewBox="0 0 108 34" aria-hidden="true">
+                            <defs>
+                              <linearGradient id={`ovSpark-${cell.key}`} x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="0%" stopColor={cell.stroke} stopOpacity="0.22" />
+                                <stop offset="100%" stopColor={cell.stroke} stopOpacity="0.0" />
+                              </linearGradient>
+                            </defs>
+                            <path d={`${cell.curve} L106,34 L2,34 Z`} fill={`url(#ovSpark-${cell.key})`} />
+                            <path d={cell.curve} fill="none" stroke={cell.stroke} strokeWidth="2.1" strokeLinecap="round" />
+                          </svg>
+                        </>
+                      );
+                      return cell.onClick ? (
+                        <button key={cell.key} type="button" className="ov-spark-cell is-clickable" onClick={cell.onClick}>
+                          {inner}
+                        </button>
+                      ) : (
+                        <div key={cell.key} className="ov-spark-cell">
+                          {inner}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>;
+              })()}
+
+              <section className="ov-card ov-activity-card" aria-labelledby="activity-title">
+                <header className="ov-section-head">
+                  <div>
                     <h2 id="activity-title">Recent activity</h2>
                     <p>{selectedOrg?.name ?? (tenant === 'GLOBAL' ? 'All organizations' : 'Selected organization')}</p>
                   </div>
-                  <button type="button" className="admin-control super-audit-action" onClick={() => changeTab('audit')}>
-                    View audit log <Icon name="arrowRight" size={16} />
+                  <button type="button" className="ov-pill-btn" onClick={() => changeTab('audit')}>
+                    See all <Icon name="arrowRight" size={14} />
                   </button>
-                </div>
+                </header>
                 {activityScope !== tenant || loading ? (
                   <AdminLoading>{view.events.length ? 'Refreshing recent activity…' : 'Loading recent activity…'}</AdminLoading>
                 ) : activityError ? (
-                  <div className="super-activity-state" data-accent="warning">
-                    <span className="super-icon-tile"><Icon name="complaints" size={17} /></span>
-                    <p className="super-card-meta" role="alert">
+                  <div className="ov-feed-state" data-accent="warning">
+                    <Icon name="complaints" size={17} />
+                    <p role="alert">
                       {activityError} {view.events.length > 0 && 'Showing the last loaded events.'}
                     </p>
                     {!directoryError && !error && (
-                      <button type="button" className="admin-control" onClick={refreshDashboard} disabled={directoryLoading || pending}>Try again</button>
+                      <button type="button" className="ov-pill-btn" onClick={refreshDashboard} disabled={directoryLoading || pending}>Try again</button>
                     )}
                   </div>
                 ) : view.events.length === 0 && (
-                  <div className="super-activity-state">
-                    <span className="super-icon-tile"><Icon name="inbox" size={17} /></span>
-                    <p className="super-card-meta">No recent activity in this scope.</p>
+                  <div className="ov-feed-state">
+                    <Icon name="inbox" size={17} />
+                    <p>No recent activity in this scope.</p>
                   </div>
                 )}
                 {activityScope === tenant && view.events.length > 0 && (
-                  <ol className="super-activity-list" role="list">
-                    {view.events.map((event) => {
+                  <ol className="ov-activity-list" role="list">
+                    {view.events.slice(0, 6).map((event) => {
                       const icon = activityIcon(event.eventType);
                       const when = new Date(event.createdAt);
                       const organizationName = tenant === 'GLOBAL' && event.organizationId
@@ -1770,14 +2245,14 @@ export default function AdminDashboard(): React.JSX.Element {
                         : undefined;
                       return (
                         <li key={event.id} data-accent={icon}>
-                          <span className="super-icon-tile"><Icon name={icon} size={17} /></span>
-                          <div className="super-activity-copy">
+                          <span className="ov-activity-icon"><Icon name={icon} size={15} /></span>
+                          <span className="ov-activity-copy">
                             <strong>{label(event.eventType)}</strong>
-                            {organizationName && <span>{organizationName}</span>}
-                          </div>
+                            <small>{organizationName ?? when.toLocaleDateString('en-IN', { dateStyle: 'medium' })}</small>
+                          </span>
                           <time dateTime={event.createdAt}>
-                            <span>{when.toLocaleDateString('en-IN', { dateStyle: 'medium' })}</span>
-                            <span>{when.toLocaleTimeString('en-IN', { timeStyle: 'short' })}</span>
+                            {organizationName && `${when.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })} · `}
+                            {when.toLocaleTimeString('en-IN', { timeStyle: 'short' })}
                           </time>
                         </li>
                       );
@@ -1788,16 +2263,133 @@ export default function AdminDashboard(): React.JSX.Element {
             </div>
           )}
           {tab === 'attention' && (tenant === 'GLOBAL' ? (
-            <p className="glass-panel empty-state">Choose a municipality to view the cases that need attention.</p>
+            <section className="na-org-picker-card" aria-labelledby="na-picker-title">
+              <div className="na-picker-head">
+                <span className="na-picker-icon" aria-hidden="true">
+                  <Icon name="organizations" size={20} />
+                </span>
+                <div>
+                  <h2 id="na-picker-title">Select a municipality to inspect live queues</h2>
+                  <p>Choose an organization below to view its safety alerts, volunteer dispatch, visit reviews, and pending applications.</p>
+                </div>
+              </div>
+              {organizations.length > 0 ? (
+                <div className="na-picker-grid">
+                  {organizations.map((org) => (
+                    <button
+                      key={org.id}
+                      type="button"
+                      className="na-picker-item"
+                      onClick={() => changeScope(org.id)}
+                    >
+                      <span className="na-picker-mark" aria-hidden="true">
+                        <Icon name="organizations" size={18} />
+                      </span>
+                      <span className="na-picker-copy">
+                        <strong>{org.name}</strong>
+                        <small>{org.district} · {org.code}</small>
+                      </span>
+                      <span className="na-picker-cta">
+                        Open queues <Icon name="arrowRight" size={14} />
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <p className="help-text">No municipalities registered yet.</p>
+              )}
+            </section>
           ) : (
             <NeedsAttention key={tenant} organizationId={tenant} revision={revision} onOpen={openAttentionCase} onExpired={expired} />
           ))}
-          {tab === 'instant-help' && (tenant === 'GLOBAL' ? <p className="glass-panel empty-state">Choose an organization to review instant help.</p> : <InstantHelpReviews key={`${tenant}:${attentionCase}`} organizationId={tenant} initialCaseId={attentionCase} dashboardRevision={revision} onExpired={expired}/>)}
+          {tab === 'instant-help' && (tenant === 'GLOBAL' ? (
+            <section className="na-org-picker-card" aria-labelledby="ih-picker-title">
+              <div className="na-picker-head">
+                <span className="na-picker-icon" aria-hidden="true">
+                  <Icon name="lightning" size={20} />
+                </span>
+                <div>
+                  <h2 id="ih-picker-title">Select a municipality to review Instant Help</h2>
+                  <p>Choose an organization below to verify volunteer Instant Help logs, inspect photos and voice notes, and award time credits.</p>
+                </div>
+              </div>
+              {organizations.length > 0 ? (
+                <div className="na-picker-grid">
+                  {organizations.map((org) => (
+                    <button
+                      key={org.id}
+                      type="button"
+                      className="na-picker-item"
+                      onClick={() => changeScope(org.id)}
+                    >
+                      <span className="na-picker-mark" aria-hidden="true">
+                        <Icon name="organizations" size={18} />
+                      </span>
+                      <span className="na-picker-copy">
+                        <strong>{org.name}</strong>
+                        <small>{org.district} · {org.code}</small>
+                      </span>
+                      <span className="na-picker-cta">
+                        Open Instant Help <Icon name="arrowRight" size={14} />
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <p className="help-text">No municipalities registered yet.</p>
+              )}
+            </section>
+          ) : (
+            <InstantHelpReviews
+              key={`${tenant}:${attentionCase}`}
+              organizationId={tenant}
+              initialCaseId={attentionCase}
+              dashboardRevision={revision}
+              onExpired={expired}
+            />
+          ))}
           {tab === 'requests' &&
             (tenant === 'GLOBAL' ? (
-              <p className="glass-panel empty-state">
-                Choose an organization above to see its requests and matching.
-              </p>
+              <section className="na-org-picker-card" aria-labelledby="req-picker-title">
+                <div className="na-picker-head">
+                  <span className="na-picker-icon" aria-hidden="true">
+                    <Icon name="requests" size={20} />
+                  </span>
+                  <div>
+                    <h2 id="req-picker-title">Select a municipality for Requests &amp; Matching</h2>
+                    <p>
+                      Choose an organization below to review service requests, match volunteers, and monitor active visits.
+                    </p>
+                  </div>
+                </div>
+                {organizations.length > 0 ? (
+                  <div className="na-picker-grid">
+                    {organizations.map((org) => (
+                      <button
+                        key={org.id}
+                        type="button"
+                        className="na-picker-item"
+                        onClick={() => changeScope(org.id)}
+                      >
+                        <span className="na-picker-mark" aria-hidden="true">
+                          <Icon name="organizations" size={18} />
+                        </span>
+                        <span className="na-picker-copy">
+                          <strong>{org.name}</strong>
+                          <small>
+                            {org.district} · {org.code}
+                          </small>
+                        </span>
+                        <span className="na-picker-cta">
+                          Open requests <Icon name="arrowRight" size={14} />
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="help-text">No municipalities registered yet.</p>
+                )}
+              </section>
             ) : (
               <CoordinatorRequests
                 key={`${tenant}:${attentionCase}`}
@@ -1812,9 +2404,46 @@ export default function AdminDashboard(): React.JSX.Element {
             ))}
           {tab === 'community' &&
             (tenant === 'GLOBAL' ? (
-              <p className="glass-panel empty-state">
-                Choose an organization to manage its announcements and reports.
-              </p>
+              <section className="na-org-picker-card" aria-labelledby="cu-picker-title">
+                <div className="na-picker-head">
+                  <span className="na-picker-icon" aria-hidden="true">
+                    <Icon name="organizations" size={20} />
+                  </span>
+                  <div>
+                    <h2 id="cu-picker-title">Select a municipality to manage Community Updates</h2>
+                    <p>
+                      Choose an organization below to publish announcements, moderate member posts, organize events, and track monthly impact goals.
+                    </p>
+                  </div>
+                </div>
+                {organizations.length > 0 ? (
+                  <div className="na-picker-grid">
+                    {organizations.map((org) => (
+                      <button
+                        key={org.id}
+                        type="button"
+                        className="na-picker-item"
+                        onClick={() => changeScope(org.id)}
+                      >
+                        <span className="na-picker-mark" aria-hidden="true">
+                          <Icon name="organizations" size={18} />
+                        </span>
+                        <span className="na-picker-copy">
+                          <strong>{org.name}</strong>
+                          <small>
+                            {org.district} · {org.code}
+                          </small>
+                        </span>
+                        <span className="na-picker-cta">
+                          Open hub <Icon name="arrowRight" size={14} />
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="help-text">No municipalities registered yet.</p>
+                )}
+              </section>
             ) : (
               <CommunityAnnouncements key={tenant} organizationId={tenant} revision={revision} />
             ))}
@@ -1822,6 +2451,8 @@ export default function AdminDashboard(): React.JSX.Element {
             <Loyalty
               key={tenant}
               organizationId={tenant === 'GLOBAL' ? null : tenant}
+              organizations={organizations}
+              onSelectOrganization={changeScope}
               isGlobal={isGlobal}
               canManage={canManageRoles}
               canProposeAwards={isStaffScope}
@@ -1832,9 +2463,46 @@ export default function AdminDashboard(): React.JSX.Element {
           )}
           {tab === 'safety' &&
             (tenant === 'GLOBAL' ? (
-              <p className="glass-panel empty-state">
-                Choose an organization above to see its safety alerts.
-              </p>
+              <section className="na-org-picker-card" aria-labelledby="saf-picker-title">
+                <div className="na-picker-head">
+                  <span className="na-picker-icon" aria-hidden="true">
+                    <Icon name="safety" size={20} />
+                  </span>
+                  <div>
+                    <h2 id="saf-picker-title">Select a municipality to inspect Safety Alerts</h2>
+                    <p>
+                      Choose an organization below to monitor emergency-paused visits and record incident follow-ups.
+                    </p>
+                  </div>
+                </div>
+                {organizations.length > 0 ? (
+                  <div className="na-picker-grid">
+                    {organizations.map((org) => (
+                      <button
+                        key={org.id}
+                        type="button"
+                        className="na-picker-item"
+                        onClick={() => changeScope(org.id)}
+                      >
+                        <span className="na-picker-mark" aria-hidden="true">
+                          <Icon name="organizations" size={18} />
+                        </span>
+                        <span className="na-picker-copy">
+                          <strong>{org.name}</strong>
+                          <small>
+                            {org.district} · {org.code}
+                          </small>
+                        </span>
+                        <span className="na-picker-cta">
+                          Open alerts <Icon name="arrowRight" size={14} />
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="help-text">No municipalities registered yet.</p>
+                )}
+              </section>
             ) : (
               <SafetyAlerts
                 key={tenant}
@@ -1872,9 +2540,46 @@ export default function AdminDashboard(): React.JSX.Element {
           )}
           {tab === 'credits' &&
             (tenant === 'GLOBAL' ? (
-              <p className="glass-panel empty-state">
-                Choose an organization above to manage its time credits.
-              </p>
+              <section className="na-org-picker-card" aria-labelledby="crd-picker-title">
+                <div className="na-picker-head">
+                  <span className="na-picker-icon" aria-hidden="true">
+                    <Icon name="wallet" size={20} />
+                  </span>
+                  <div>
+                    <h2 id="crd-picker-title">Select a municipality to manage Time Credits</h2>
+                    <p>
+                      Choose an organization below to manage community donation pools, inspect member wallets, and resolve credit reviews.
+                    </p>
+                  </div>
+                </div>
+                {organizations.length > 0 ? (
+                  <div className="na-picker-grid">
+                    {organizations.map((org) => (
+                      <button
+                        key={org.id}
+                        type="button"
+                        className="na-picker-item"
+                        onClick={() => changeScope(org.id)}
+                      >
+                        <span className="na-picker-mark" aria-hidden="true">
+                          <Icon name="organizations" size={18} />
+                        </span>
+                        <span className="na-picker-copy">
+                          <strong>{org.name}</strong>
+                          <small>
+                            {org.district} · {org.code}
+                          </small>
+                        </span>
+                        <span className="na-picker-cta">
+                          Open ledger <Icon name="arrowRight" size={14} />
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="help-text">No municipalities registered yet.</p>
+                )}
+              </section>
             ) : (
               <TimeCredits
                 key={tenant}
@@ -1893,6 +2598,8 @@ export default function AdminDashboard(): React.JSX.Element {
             <ServiceOperations
               key={tenant}
               organizationId={tenant === 'GLOBAL' ? null : tenant}
+              organizations={organizations}
+              onSelectOrganization={changeScope}
               bookings={tenant === 'GLOBAL' ? null : (
                 <CoordinatorRequests
                   viewerId={profile.id}
@@ -1908,968 +2615,2165 @@ export default function AdminDashboard(): React.JSX.Element {
               onError={handleOperationsError}
             />
           )}
-          {tab === 'organizations' && managed && (
-            <ApiManagement
-              key={managed}
-              target={{ kind: 'organization', organizationId: managed, id: managed }}
-              onClose={() => setManaged(null)}
-              onChanged={() => setRevision((value) => value + 1)}
-              onError={(cause) => {
-                if (cause instanceof ApiError && cause.status === 401) expired();
-              }}
-            />
-          )}
-          {tab === 'organizations' && wardsFor && (
-            <WardsPanel
-              key={wardsFor.id}
-              organizationId={wardsFor.id}
-              organizationName={wardsFor.name}
-              canEdit={
-                isGlobal || (wardsFor.id === tenant && localRoles.includes('MUNICIPALITY_ADMIN'))
-              }
-              revision={revision}
-              pending={pending}
-              openAction={openAction}
-              onClose={() => setWardsFor(null)}
-              onExpired={expired}
-            />
-          )}
-          {tab === 'organizations' && (
-            <>
-              {/* Organizations Top KPI Cards */}
-              <div className="coordinator-kpi-row" style={{ marginTop: '16px' }}>
-                {[
-                  {
-                    name: 'Total Chapters',
-                    val: shownOrgs.length,
-                    icon: 'organizations',
-                    color: 'var(--admin-link, #2563EB)',
-                    glow: 'rgba(37, 99, 235, 0.08)',
-                    tone: 'blue',
-                    pill: 'Local administrative units',
-                  },
-                  {
-                    name: 'Active Organizations',
-                    val: shownOrgs.filter((o) => o.status === 'ACTIVE').length,
-                    icon: 'check',
-                    color: 'var(--admin-success, #059669)',
-                    glow: 'rgba(5, 150, 105, 0.08)',
-                    tone: 'emerald',
-                    pill: 'Fully operational',
-                  },
-                  {
-                    name: 'Pending / Inactive',
-                    val: shownOrgs.filter((o) => o.status !== 'ACTIVE').length,
-                    icon: 'clock',
-                    color: '#D97706',
-                    glow: 'rgba(217, 119, 6, 0.08)',
-                    tone: 'amber',
-                    pill: 'Draft or suspended',
-                  },
-                  {
-                    name: 'Total Wards',
-                    val:
-                      shownOrgs.length > 0 &&
-                      shownOrgs.every((organization) => wardCounts[organization.id] !== undefined && wardCounts[organization.id] !== null)
-                        ? shownOrgs.reduce((total, organization) => total + (wardCounts[organization.id] ?? 0), 0)
-                        : '—',
-                    icon: 'organizations',
-                    color: 'var(--admin-link, #7C3AED)',
-                    glow: 'rgba(124, 58, 237, 0.08)',
-                    tone: 'purple',
-                    pill: tenant === 'GLOBAL' ? 'Across listed organizations' : 'In this organization',
-                  },
-                ].map((kpi) => (
-                  <div
-                    className={`modern-kpi-card kpi-tone-${kpi.tone}`}
-                    key={kpi.name}
-                    style={
-                      {
-                        '--kpi-color': kpi.color,
-                        '--kpi-glow': kpi.glow,
-                      } as React.CSSProperties
-                    }
-                  >
-                    <div className="kpi-card-header">
-                      <span className="kpi-card-label">{kpi.name}</span>
-                      <div className="kpi-card-icon" aria-hidden="true">
-                        <Icon name={kpi.icon as any} size={18} />
-                      </div>
-                    </div>
-                    <div className="kpi-card-body">
-                      <strong className="kpi-card-value">{kpi.val.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</strong>
-                    </div>
-                    <div className="kpi-card-footer">
-                      <span className="kpi-card-pill">
-                        <span className="kpi-pill-dot" aria-hidden="true" />
-                        {kpi.pill}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              <div className="section-heading" style={{ marginBottom: '16px' }}>
-                <div>
-                  <h3 style={{ fontSize: '1.15rem', fontWeight: 800, margin: 0, color: 'var(--admin-ink, #0f172a)' }}>
-                    Network Chapters & Communities
-                  </h3>
-                  <span className="record-count" style={{ fontSize: '0.80rem', color: 'var(--admin-copy, #64748b)' }}>
-                    {shownOrgs.length} organization{shownOrgs.length === 1 ? '' : 's'} registered
-                  </span>
-                </div>
-                {isGlobal && (
+          {tab === 'organizations' && (managed || wardsFor) && (
+            <div className="org-subview-shell">
+              <div className="na-card org-subview-bar">
+                <div className="org-subview-left">
                   <button
-                    className="btn btn-primary btn-create"
-                    disabled={pending}
-                    onClick={() =>
-                      openAction({
-                        title: 'Create organization',
-                        fields: [
-                          { key: 'code', label: 'Organization code', pattern: '[A-Z0-9_-]{2,50}' },
-                          { key: 'name', label: 'Organization name' },
-                          { key: 'district', label: 'District' },
-                          {
-                            key: 'type',
-                            label: 'Organization type',
-                            options: [
-                              'MUNICIPALITY',
-                              'MUNICIPAL_CORPORATION',
-                              'GRAMA_PANCHAYAT',
-                              'SPECIAL_ADMINISTRATIVE_ZONE',
-                            ],
-                          },
-                          { key: 'appDisplayName', label: 'App display name' },
-                          {
-                            key: 'primaryColor',
-                            label: 'Primary color',
-                            type: 'color',
-                            value: '#0D5C75',
-                          },
-                          {
-                            key: 'secondaryColor',
-                            label: 'Secondary color',
-                            type: 'color',
-                            value: '#F59E0B',
-                          },
-                        ],
-                        submit: (values) =>
-                          backend('/v1/organizations', 'POST', {
-                            code: values['code'],
-                            name: values['name'],
-                            district: values['district'],
-                            type: values['type'],
-                            branding: {
-                              appDisplayName: values['appDisplayName'],
-                              primaryColor: values['primaryColor'],
-                              secondaryColor: values['secondaryColor'],
-                            },
-                          }),
-                      })
-                    }
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => {
+                      setManaged(null);
+                      setWardsFor(null);
+                    }}
                   >
-                    <Icon name="plus" size={16} />
-                    Create organization
+                    <Icon name="chevronLeft" size={15} /> All organizations
                   </button>
+                  <div className="org-subview-crumb">
+                    <strong>{focusedOrg?.name ?? wardsFor?.name ?? 'Organization'}</strong>
+                    {focusedOrg && (
+                      <span>
+                        {focusedOrg.code} · {focusedOrg.district} ·{' '}
+                        {wardsFor ? 'Ward directory & NOC signatories' : 'API keys & mobile app builds'}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {focusedOrg && (
+                  <div className="ops-segmented-tabs sc-mode-tabs" role="tablist" aria-label="Organization detail view">
+                    <button
+                      type="button"
+                      role="tab"
+                      className="ops-segmented-tab"
+                      aria-selected={Boolean(wardsFor)}
+                      aria-pressed={Boolean(wardsFor)}
+                      onClick={() => {
+                        setManaged(null);
+                        setWardsFor({ id: focusedOrg.id, name: focusedOrg.name });
+                      }}
+                    >
+                      Wards ({wardCounts[focusedOrg.id] ?? '…'})
+                    </button>
+                    {isGlobal && (
+                      <button
+                        type="button"
+                        role="tab"
+                        className="ops-segmented-tab"
+                        aria-selected={Boolean(managed)}
+                        aria-pressed={Boolean(managed)}
+                        onClick={() => {
+                          setWardsFor(null);
+                          setManaged(focusedOrg.id);
+                        }}
+                      >
+                        Settings &amp; app builds
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
-              <div className="table-container glass-panel modern-table-container">
-                <table className="custom-table organization-table">
-                  <thead>
-                    <tr>
-                      <th>Organization</th>
-                      <th>District</th>
-                      <th>Status</th>
-                      <th>App branding</th>
-                      <th>
-                        <span className="sr-only">Actions</span>
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {shownOrgs.map((organization) => (
-                      <tr key={organization.id}>
-                        <td className="primary-cell">
-                          <div className="organization-identity">
-                            <span className="organization-mark" aria-hidden="true">
-                              <Icon name="organizations" />
-                            </span>
-                            <span>
-                              <strong>{organization.name}</strong>
-                              <span className="organization-code">{organization.code}</span>
-                            </span>
-                          </div>
-                        </td>
-                        <td>
-                          {organization.district}
-                          <div className="help-text">{label(organization.type)}</div>
-                        </td>
-                        <td>
-                          <Badge value={organization.status} />
-                        </td>
-                        <td>
-                          {organization.branding ? (
-                            <div className="branding-cell">
-                              <span
-                                className="swatch"
-                                style={{ background: organization.branding.primaryColor }}
-                                title={organization.branding.primaryColor}
-                              />
-                              <span
-                                className="swatch"
-                                style={{ background: organization.branding.secondaryColor }}
-                                title={organization.branding.secondaryColor}
-                              />
-                              {organization.branding.appDisplayName}
-                            </div>
-                          ) : (
-                            <span className="branding-empty">
-                              <i />
-                              Not configured
-                            </span>
-                          )}
-                        </td>
-                        <td>
-                          <div className="action-row">
-                            {isGlobal && (
-                              <button
-                                className="btn btn-secondary"
-                                disabled={pending}
-                                onClick={() => {
-                                  changeScope(organization.id);
-                                  changeTab('memberships');
-                                  setStatus('APPROVED');
-                                }}
-                              >
-                                Choose municipality admin
-                              </button>
-                            )}
-                            {isGlobal && (
-                              <button
-                                className="btn btn-secondary"
-                                disabled={pending}
-                                onClick={() => setManaged(organization.id)}
-                              >
-                                Settings & app builds
-                              </button>
-                            )}
-                            {isGlobal && (
-                              <button
-                                className="btn btn-warning"
-                                disabled={pending}
-                                onClick={() =>
-                                  openAction({
-                                    title: `Change status: ${organization.name}`,
-                                    fields: [
-                                      {
-                                        key: 'status',
-                                        label: 'Status',
-                                        options: ['ACTIVE', 'DRAFT', 'SUSPENDED', 'ARCHIVED'],
-                                        value: organization.status,
-                                      },
-                                      { key: 'reason', label: 'Reason' },
-                                    ],
-                                    submit: (values) =>
-                                      backend(
-                                        `/admin/organizations/${organization.id}/status`,
-                                        'PATCH',
-                                        values,
-                                      ),
-                                  })
-                                }
-                              >
-                                Change status
-                              </button>
-                            )}
-                            {(isGlobal ||
-                              (organization.id === tenant &&
-                                (localRoles.includes('MUNICIPALITY_ADMIN') ||
-                                  localRoles.includes('COORDINATOR')))) && (
-                              <button
-                                className="btn btn-secondary"
-                                disabled={pending}
-                                onClick={() =>
-                                  setWardsFor({ id: organization.id, name: organization.name })
-                                }
-                              >
-                                Wards
-                              </button>
-                            )}
-                            {(isGlobal ||
-                              (organization.id === tenant &&
-                                localRoles.includes('MUNICIPALITY_ADMIN'))) && (
-                              <button
-                                className="btn btn-branding"
-                                disabled={pending}
-                                onClick={() =>
-                                  openAction({
-                                    title: `Edit branding: ${organization.name}`,
-                                    fields: [
-                                      {
-                                        key: 'appDisplayName',
-                                        label: 'App display name',
-                                        value:
-                                          organization.branding?.appDisplayName ??
-                                          organization.name,
-                                      },
-                                      {
-                                        key: 'primaryColor',
-                                        label: 'Primary color',
-                                        type: 'color',
-                                        value: organization.branding?.primaryColor ?? '#0D5C75',
-                                      },
-                                      {
-                                        key: 'secondaryColor',
-                                        label: 'Secondary color',
-                                        type: 'color',
-                                        value: organization.branding?.secondaryColor ?? '#F59E0B',
-                                      },
-                                    ],
-                                    submit: (values) =>
-                                      backend(
-                                        `/v1/organizations/${organization.id}/branding`,
-                                        'PUT',
-                                        values,
-                                      ),
-                                  })
-                                }
-                              >
-                                Edit branding
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </>
+
+              {managed && (
+                <ApiManagement
+                  key={managed}
+                  target={{ kind: 'organization', organizationId: managed, id: managed }}
+                  onClose={() => setManaged(null)}
+                  onChanged={() => setRevision((value) => value + 1)}
+                  onError={(cause) => {
+                    if (cause instanceof ApiError && cause.status === 401) expired();
+                  }}
+                />
+              )}
+
+              {wardsFor && (
+                <WardsPanel
+                  key={wardsFor.id}
+                  organizationId={wardsFor.id}
+                  organizationName={wardsFor.name}
+                  canEdit={
+                    isGlobal || (wardsFor.id === tenant && localRoles.includes('MUNICIPALITY_ADMIN'))
+                  }
+                  revision={revision}
+                  pending={pending}
+                  openAction={openAction}
+                  onClose={() => setWardsFor(null)}
+                  onExpired={expired}
+                />
+              )}
+            </div>
           )}
-          {tab === 'memberships' && (
-            <>
-              {tenant === 'GLOBAL' ? (
-                <p className="glass-panel empty-state">
-                  Choose an organization above to review its memberships.
-                </p>
-              ) : (
-                <>
-                  {/* Memberships Top Summary Cards */}
-                  <div className="coordinator-kpi-row" style={{ marginTop: '16px' }}>
-                    {[
-                      {
-                        name: 'Total Members',
-                        val: view.total,
-                        icon: 'users',
-                        color: 'var(--admin-link, #2563EB)',
-                        glow: 'rgba(37, 99, 235, 0.08)',
-                        tone: 'blue',
-                        pill: 'Registered in chapter',
-                      },
-                      {
-                        name: 'Awaiting Review',
-                        val: view.memberships.filter((m) => ['APPLIED', 'PENDING_REVIEW'].includes(m.status)).length,
-                        icon: 'clock',
-                        color: '#D97706',
-                        glow: 'rgba(217, 119, 6, 0.08)',
-                        tone: 'amber',
-                        pill: 'Applications pending',
-                      },
-                      {
-                        name: 'Active Members',
-                        val: view.memberships.filter((m) => m.status === 'APPROVED').length,
-                        icon: 'check',
-                        color: 'var(--admin-success, #059669)',
-                        glow: 'rgba(5, 150, 105, 0.08)',
-                        tone: 'emerald',
-                        pill: 'In good standing',
-                      },
-                      {
-                        name: 'ID Verified',
-                        val: view.memberships.filter((m) => m.user?.verifiedIdentity?.verificationStatus === 'VERIFIED').length,
-                        icon: 'crown',
-                        color: 'var(--admin-link, #7C3AED)',
-                        glow: 'rgba(124, 58, 237, 0.08)',
-                        tone: 'purple',
-                        pill: 'Government ID verified',
-                      },
-                    ].map((kpi) => (
-                      <div
-                        className={`modern-kpi-card kpi-tone-${kpi.tone}`}
-                        key={kpi.name}
-                        style={
-                          {
-                            '--kpi-color': kpi.color,
-                            '--kpi-glow': kpi.glow,
-                          } as React.CSSProperties
-                        }
+
+          {tab === 'organizations' && !managed && !wardsFor && (
+            <div className="org-ws-dashboard">
+              {/* Row 1: Organizations Summary KPI Cards */}
+              <div className="coordinator-kpi-row">
+                <button
+                  type="button"
+                  className="modern-kpi-card kpi-tone-blue org-kpi-btn"
+                  style={
+                    {
+                      '--kpi-color': '#2f63e6',
+                      '--kpi-glow': 'rgba(47, 99, 230, 0.10)',
+                    } as React.CSSProperties
+                  }
+                  onClick={() => setOrgStatusFilter('ALL')}
+                >
+                  <div className="kpi-card-header">
+                    <span className="kpi-card-label">Total Chapters</span>
+                    <div className="kpi-card-icon" aria-hidden="true">
+                      <Icon name="organizations" size={18} />
+                    </div>
+                  </div>
+                  <div className="kpi-card-body">
+                    <strong className="kpi-card-value">{shownOrgs.length.toLocaleString('en-IN')}</strong>
+                  </div>
+                  <div className="kpi-card-footer">
+                    <span className="kpi-card-pill">
+                      <span className="kpi-pill-dot" aria-hidden="true" />
+                      {tenant === 'GLOBAL' ? 'Registered municipalities' : 'Selected municipality'}
+                    </span>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  className="modern-kpi-card kpi-tone-emerald org-kpi-btn"
+                  style={
+                    {
+                      '--kpi-color': '#16a34a',
+                      '--kpi-glow': 'rgba(22, 163, 74, 0.10)',
+                    } as React.CSSProperties
+                  }
+                  onClick={() =>
+                    setOrgStatusFilter(orgStatusFilter === 'ACTIVE' ? 'ALL' : 'ACTIVE')
+                  }
+                >
+                  <div className="kpi-card-header">
+                    <span className="kpi-card-label">Active Organizations</span>
+                    <div className="kpi-card-icon" aria-hidden="true">
+                      <Icon name="check" size={18} />
+                    </div>
+                  </div>
+                  <div className="kpi-card-body">
+                    <strong className="kpi-card-value">{activeOrgsCount.toLocaleString('en-IN')}</strong>
+                  </div>
+                  <div className="kpi-card-footer">
+                    <span className="kpi-card-pill">
+                      <span className="kpi-pill-dot" aria-hidden="true" />
+                      Live in mobile app &amp; ledger
+                    </span>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  className="modern-kpi-card kpi-tone-amber org-kpi-btn"
+                  style={
+                    {
+                      '--kpi-color': '#d97706',
+                      '--kpi-glow': 'rgba(217, 119, 6, 0.10)',
+                    } as React.CSSProperties
+                  }
+                  onClick={() =>
+                    setOrgStatusFilter(
+                      draftOrgsCount > 0 && orgStatusFilter !== 'DRAFT'
+                        ? 'DRAFT'
+                        : pausedOrgsCount > 0 && orgStatusFilter !== 'PAUSED'
+                          ? 'PAUSED'
+                          : 'ALL',
+                    )
+                  }
+                >
+                  <div className="kpi-card-header">
+                    <span className="kpi-card-label">Draft / Paused</span>
+                    <div className="kpi-card-icon" aria-hidden="true">
+                      <Icon name="clock" size={18} />
+                    </div>
+                  </div>
+                  <div className="kpi-card-body">
+                    <strong className="kpi-card-value">{inactiveOrgsCount.toLocaleString('en-IN')}</strong>
+                  </div>
+                  <div className="kpi-card-footer">
+                    <span className="kpi-card-pill">
+                      <span className="kpi-pill-dot" aria-hidden="true" />
+                      {inactiveOrgsCount === 0
+                        ? 'All chapters operational'
+                        : `${draftOrgsCount} draft · ${pausedOrgsCount} suspended`}
+                    </span>
+                  </div>
+                </button>
+
+                <div
+                  className="modern-kpi-card kpi-tone-purple"
+                  style={
+                    {
+                      '--kpi-color': '#7c3aed',
+                      '--kpi-glow': 'rgba(124, 58, 237, 0.10)',
+                    } as React.CSSProperties
+                  }
+                >
+                  <div className="kpi-card-header">
+                    <span className="kpi-card-label">Configured Wards</span>
+                    <div className="kpi-card-icon" aria-hidden="true">
+                      <Icon name="globe" size={18} />
+                    </div>
+                  </div>
+                  <div className="kpi-card-body">
+                    <strong className="kpi-card-value">
+                      {totalWardsCount !== null ? totalWardsCount.toLocaleString('en-IN') : '—'}
+                    </strong>
+                  </div>
+                  <div className="kpi-card-footer">
+                    <span className="kpi-card-pill">
+                      <span className="kpi-pill-dot" aria-hidden="true" />
+                      {tenant === 'GLOBAL' ? 'Across listed chapters' : 'In this municipality'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Row 2: Action & Layout Bar */}
+              <div className="sc-action-bar">
+                <div className="sc-bar-title">
+                  <h2>Network Chapters &amp; Municipalities</h2>
+                  <p>
+                    Manage local chapters, ward directories, mobile app branding, and administrative access.
+                  </p>
+                </div>
+
+                <div className="sc-bar-right">
+                  <div className="sc-view-switch" role="group" aria-label="Organization display layout">
+                    <button
+                      type="button"
+                      aria-pressed={orgViewMode === 'cards'}
+                      onClick={() => setOrgViewMode('cards')}
+                    >
+                      Cards
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={orgViewMode === 'table'}
+                      onClick={() => setOrgViewMode('table')}
+                    >
+                      Table
+                    </button>
+                  </div>
+
+                  {isGlobal && (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={pending}
+                      onClick={() =>
+                        openAction({
+                          title: 'Create organization',
+                          description:
+                            'Register a new municipality, corporation, or panchayat chapter on the shared time-credit network.',
+                          submitLabel: 'Create organization',
+                          fields: [
+                            { key: 'code', label: 'Organization code (e.g. KOTTAKKAL)', pattern: '[A-Z0-9_-]{2,50}' },
+                            { key: 'name', label: 'Organization name' },
+                            { key: 'district', label: 'District' },
+                            {
+                              key: 'type',
+                              label: 'Organization type',
+                              options: [
+                                'MUNICIPALITY',
+                                'MUNICIPAL_CORPORATION',
+                                'GRAMA_PANCHAYAT',
+                                'SPECIAL_ADMINISTRATIVE_ZONE',
+                              ],
+                            },
+                            { key: 'appDisplayName', label: 'Mobile app display name' },
+                            {
+                              key: 'primaryColor',
+                              label: 'Primary brand color',
+                              type: 'color',
+                              value: '#2F63E6',
+                            },
+                            {
+                              key: 'secondaryColor',
+                              label: 'Secondary accent color',
+                              type: 'color',
+                              value: '#F59E0B',
+                            },
+                          ],
+                          submit: (values) =>
+                            backend('/v1/organizations', 'POST', {
+                              code: values['code'],
+                              name: values['name'],
+                              district: values['district'],
+                              type: values['type'],
+                              branding: {
+                                appDisplayName: values['appDisplayName'],
+                                primaryColor: values['primaryColor'],
+                                secondaryColor: values['secondaryColor'],
+                              },
+                            }),
+                        })
+                      }
+                    >
+                      <Icon name="plus" size={16} /> Create organization
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Row 3: Status Filter Strip & Search */}
+              <div className="na-card sc-filter-card">
+                <div className="sc-category-strip" role="group" aria-label="Filter organizations by status">
+                  <button
+                    type="button"
+                    className="sc-cat-pill"
+                    aria-pressed={orgStatusFilter === 'ALL'}
+                    onClick={() => setOrgStatusFilter('ALL')}
+                  >
+                    All chapters <span>{shownOrgs.length}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="sc-cat-pill"
+                    aria-pressed={orgStatusFilter === 'ACTIVE'}
+                    onClick={() => setOrgStatusFilter('ACTIVE')}
+                  >
+                    Active <span>{activeOrgsCount}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="sc-cat-pill"
+                    aria-pressed={orgStatusFilter === 'DRAFT'}
+                    onClick={() => setOrgStatusFilter('DRAFT')}
+                  >
+                    Draft setup <span>{draftOrgsCount}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="sc-cat-pill"
+                    aria-pressed={orgStatusFilter === 'PAUSED'}
+                    onClick={() => setOrgStatusFilter('PAUSED')}
+                  >
+                    Suspended / Archived <span>{pausedOrgsCount}</span>
+                  </button>
+                </div>
+
+                <div className="sc-filter-controls">
+                  <div className="sc-search-box">
+                    <Icon name="search" size={16} />
+                    <input
+                      type="search"
+                      aria-label="Search organizations"
+                      placeholder="Search by municipality name, code, district, or app name…"
+                      value={orgSearch}
+                      onChange={(e) => setOrgSearch(e.target.value)}
+                    />
+                    {orgSearch && (
+                      <button
+                        type="button"
+                        className="sc-clear-icon"
+                        title="Clear search"
+                        aria-label="Clear search"
+                        onClick={() => setOrgSearch('')}
                       >
-                        <div className="kpi-card-header">
-                          <span className="kpi-card-label">{kpi.name}</span>
-                          <div className="kpi-card-icon" aria-hidden="true">
-                            <Icon name={kpi.icon as any} size={18} />
+                        <Icon name="close" size={14} />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="sc-dropdown-group">
+                    <select
+                      className="form-input"
+                      aria-label="Organization type"
+                      value={orgTypeFilter}
+                      onChange={(e) => setOrgTypeFilter(e.target.value)}
+                    >
+                      <option value="ALL">All local body types</option>
+                      <option value="MUNICIPALITY">Municipality</option>
+                      <option value="MUNICIPAL_CORPORATION">Municipal Corporation</option>
+                      <option value="GRAMA_PANCHAYAT">Grama Panchayat</option>
+                      <option value="SPECIAL_ADMINISTRATIVE_ZONE">Special Admin Zone</option>
+                    </select>
+
+                    {hasOrgFilters && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => {
+                          setOrgSearch('');
+                          setOrgStatusFilter('ALL');
+                          setOrgTypeFilter('ALL');
+                        }}
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
+
+                  <span className="sc-match-count">
+                    Showing <strong>{filteredOrgs.length}</strong> of {shownOrgs.length}
+                  </span>
+                </div>
+              </div>
+
+              {/* Empty State */}
+              {filteredOrgs.length === 0 && (
+                <div className="na-card na-all-clear">
+                  <span className="na-clear-badge" aria-hidden="true">
+                    <Icon name="organizations" size={22} />
+                  </span>
+                  <strong>
+                    {hasOrgFilters
+                      ? 'No organizations match your current filters'
+                      : 'No organizations registered yet'}
+                  </strong>
+                  <p>
+                    {hasOrgFilters
+                      ? 'Try clearing your search query or switching back to All chapters.'
+                      : 'Create your first municipality or panchayat chapter to configure wards, members, and services.'}
+                  </p>
+                  <div className="na-clear-actions">
+                    {hasOrgFilters && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => {
+                          setOrgSearch('');
+                          setOrgStatusFilter('ALL');
+                          setOrgTypeFilter('ALL');
+                        }}
+                      >
+                        Reset filters
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* CARDS VIEW (Default) */}
+              {filteredOrgs.length > 0 && orgViewMode === 'cards' && (
+                <div className="org-cards-grid">
+                  {filteredOrgs.map((organization) => {
+                    const primaryHex = organization.branding?.primaryColor || '#2f63e6';
+                    const secondaryHex = organization.branding?.secondaryColor || '#f59e0b';
+                    const wardCount = wardCounts[organization.id];
+                    const isSelectedScope = tenant === organization.id;
+                    const canManageWards =
+                      isGlobal ||
+                      (organization.id === tenant &&
+                        (localRoles.includes('MUNICIPALITY_ADMIN') ||
+                          localRoles.includes('COORDINATOR')));
+                    const canEditBranding =
+                      isGlobal ||
+                      (organization.id === tenant && localRoles.includes('MUNICIPALITY_ADMIN'));
+                    const statusTone =
+                      organization.status === 'ACTIVE'
+                        ? 'is-active'
+                        : organization.status === 'DRAFT'
+                          ? 'is-draft'
+                          : organization.status === 'SUSPENDED'
+                            ? 'is-paused'
+                            : 'is-inactive';
+
+                    return (
+                      <article
+                        key={organization.id}
+                        className={`na-card org-ws-card${isSelectedScope ? ' is-selected-scope' : ''}`}
+                        style={{ '--org-brand': primaryHex } as React.CSSProperties}
+                      >
+                        <div className="org-card-accent" aria-hidden="true" />
+
+                        <header className="org-card-head">
+                          <div className="org-card-identity">
+                            <span
+                              className="org-brand-emblem"
+                              style={{
+                                background: `color-mix(in srgb, ${primaryHex} 14%, var(--admin-panel))`,
+                                borderColor: `color-mix(in srgb, ${primaryHex} 30%, var(--admin-line))`,
+                                color: primaryHex,
+                              }}
+                              aria-hidden="true"
+                            >
+                              <Icon name="organizations" size={20} />
+                            </span>
+                            <div className="org-card-title-wrap">
+                              <div className="org-card-name-row">
+                                <h3>{organization.name}</h3>
+                                {isSelectedScope && (
+                                  <span className="org-scope-tag">Current scope</span>
+                                )}
+                              </div>
+                              <div className="org-card-sub">
+                                <code className="sc-code-tag">{organization.code}</code>
+                                <span>{label(organization.type)}</span>
+                              </div>
+                            </div>
                           </div>
-                        </div>
-                        <div className="kpi-card-body">
-                          <strong className="kpi-card-value">{kpi.val}</strong>
-                        </div>
-                        <div className="kpi-card-footer">
-                          <span className="kpi-card-pill">
-                            <span className="kpi-pill-dot" aria-hidden="true" />
-                            {kpi.pill}
+
+                          <span className={`sc-status-pill ${statusTone}`}>
+                            <i aria-hidden="true" /> {label(organization.status)}
                           </span>
+                        </header>
+
+                        <div className="org-card-facts">
+                          <div className="org-fact-box">
+                            <span className="org-fact-label">District</span>
+                            <strong>{organization.district}</strong>
+                            <small>{label(organization.type)}</small>
+                          </div>
+
+                          <button
+                            type="button"
+                            className="org-fact-box is-interactive"
+                            disabled={!canManageWards || pending}
+                            onClick={() =>
+                              setWardsFor({ id: organization.id, name: organization.name })
+                            }
+                          >
+                            <span className="org-fact-label">Wards &amp; NOC</span>
+                            <strong>
+                              {wardCount !== undefined && wardCount !== null
+                                ? `${wardCount} ${wardCount === 1 ? 'ward' : 'wards'}`
+                                : 'Loading…'}
+                            </strong>
+                            <small>
+                              {wardCount === 0 ? 'Click to add wards →' : 'Manage ward directory →'}
+                            </small>
+                          </button>
+
+                          <button
+                            type="button"
+                            className="org-fact-box is-interactive"
+                            disabled={!canEditBranding || pending}
+                            onClick={() => openBrandingEditor(organization)}
+                          >
+                            <span className="org-fact-label">Mobile Branding</span>
+                            {organization.branding ? (
+                              <>
+                                <div className="org-swatch-row">
+                                  <span
+                                    className="org-swatch-dot"
+                                    style={{ background: primaryHex }}
+                                    title={`Primary: ${primaryHex}`}
+                                  />
+                                  <span
+                                    className="org-swatch-dot"
+                                    style={{ background: secondaryHex }}
+                                    title={`Secondary: ${secondaryHex}`}
+                                  />
+                                  <strong>{organization.branding.appDisplayName}</strong>
+                                </div>
+                                <small>Edit theme colors →</small>
+                              </>
+                            ) : (
+                              <>
+                                <strong>Not configured</strong>
+                                <small>Set up app theme →</small>
+                              </>
+                            )}
+                          </button>
                         </div>
-                      </div>
-                    ))}
-                  </div>
 
-                  {/* Filter Toolbar */}
-                  <div className="coordinator-filter-toolbar">
-                    <div className="filter-left">
-                      <div className="filter-group">
-                        <span className="filter-label">Status</span>
-                        <select
-                          disabled={pending}
-                          value={status}
-                          onChange={(event) => {
-                            setStatus(event.target.value);
-                            setOffset(0);
-                          }}
-                        >
-                          <option value="">All statuses</option>
-                          {['APPLIED', 'PENDING_REVIEW', 'APPROVED', 'REJECTED', 'SUSPENDED'].map(
-                            (value) => (
-                              <option key={value} value={value}>
-                                {label(value)}
-                              </option>
-                            ),
-                          )}
-                        </select>
-                      </div>
-                      <div className="filter-group">
-                        <span className="filter-label">Search</span>
-                        <input
-                          type="search"
-                          placeholder="Name, membership number or phone"
-                          value={searchText}
-                          onChange={(event) => setSearchText(event.target.value)}
-                          style={{ minWidth: '260px' }}
-                        />
-                      </div>
-                    </div>
-                    <div className="filter-right">
-                      <span className="record-count" style={{ fontSize: '0.80rem', fontWeight: 650, color: 'var(--admin-copy, #64748b)' }}>
-                        {view.total.toLocaleString()} member{view.total === 1 ? '' : 's'}
-                      </span>
-                    </div>
-                  </div>
+                        <footer className="org-card-footer">
+                          <div className="org-footer-bar">
+                            <div className="org-footer-main">
+                              {!isSelectedScope ? (
+                                <button
+                                  type="button"
+                                  className="btn btn-primary btn-sm"
+                                  disabled={pending}
+                                  onClick={() => changeScope(organization.id)}
+                                >
+                                  Switch to chapter
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="btn btn-primary btn-sm"
+                                  disabled={pending}
+                                  onClick={() => changeTab('memberships')}
+                                >
+                                  <Icon name="users" size={14} /> Members
+                                </button>
+                              )}
 
-                  <div className="table-container glass-panel modern-table-container">
-                    <table className="custom-table">
-                      <thead>
-                        <tr>
-                          <th style={{ width: '28%' }}>Member</th>
-                          <th style={{ width: '15%' }}>Status</th>
-                          <th style={{ width: '15%' }}>Membership No.</th>
-                          <th style={{ width: '18%' }}>Ward & NOC</th>
-                          <th style={{ width: '14%' }}>Roles</th>
-                          <th style={{ width: '10%', textAlign: 'right' }}>Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {view.memberships.map((member) => (
-                          <tr key={member.id}>
-                            <td>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                                <div className="volunteer-avatar-badge" style={{ flexShrink: 0 }}>
-                                  {(member.user?.fullName || member.membershipNumber || 'M')[0]?.toUpperCase()}
-                                </div>
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                    <strong style={{ fontSize: '0.88rem', color: 'var(--admin-ink, #0f172a)' }}>
-                                      {member.user?.fullName ?? (
-                                        <span className="help-text">No name yet</span>
-                                      )}
-                                    </strong>
-                                    {member.user?.verifiedIdentity?.verificationStatus === 'VERIFIED' && (
-                                      <Badge value="ID_VERIFIED" />
+                              {canManageWards && (
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  disabled={pending}
+                                  onClick={() =>
+                                    setWardsFor({ id: organization.id, name: organization.name })
+                                  }
+                                >
+                                  <Icon name="mapPin" size={14} /> Wards
+                                  {wardCount !== undefined && wardCount !== null
+                                    ? ` (${wardCount})`
+                                    : ''}
+                                </button>
+                              )}
+                            </div>
+
+                            {(isGlobal || canEditBranding) && (
+                              <button
+                                type="button"
+                                className="org-manage-trigger"
+                                aria-haspopup="menu"
+                                aria-expanded={orgMenu?.orgId === organization.id}
+                                disabled={pending}
+                                onClick={(e) => toggleOrgMenu(organization.id, e.currentTarget)}
+                              >
+                                <Icon name="sliders" size={14} />
+                                <span>Manage</span>
+                                <Icon name="chevronDown" size={13} />
+                              </button>
+                            )}
+                          </div>
+                        </footer>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* TABLE VIEW (Compact Mode) */}
+              {filteredOrgs.length > 0 && orgViewMode === 'table' && (
+                <div className="table-container glass-panel modern-table-container">
+                  <table className="custom-table organization-table">
+                    <thead>
+                      <tr>
+                        <th style={{ width: '26%' }}>Organization</th>
+                        <th style={{ width: '16%' }}>District &amp; Type</th>
+                        <th style={{ width: '14%' }}>Wards</th>
+                        <th style={{ width: '18%' }}>App Branding</th>
+                        <th style={{ width: '10%' }}>Status</th>
+                        <th style={{ width: '16%', textAlign: 'right' }}>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredOrgs.map((organization) => {
+                        const wardCount = wardCounts[organization.id];
+                        const isSelectedScope = tenant === organization.id;
+                        const canManageWards =
+                          isGlobal ||
+                          (organization.id === tenant &&
+                            (localRoles.includes('MUNICIPALITY_ADMIN') ||
+                              localRoles.includes('COORDINATOR')));
+                        const canEditBranding =
+                          isGlobal ||
+                          (organization.id === tenant &&
+                            localRoles.includes('MUNICIPALITY_ADMIN'));
+                        const statusTone =
+                          organization.status === 'ACTIVE'
+                            ? 'is-active'
+                            : organization.status === 'DRAFT'
+                              ? 'is-draft'
+                              : organization.status === 'SUSPENDED'
+                                ? 'is-paused'
+                                : 'is-inactive';
+
+                        return (
+                          <tr key={organization.id}>
+                            <td className="primary-cell">
+                              <div className="organization-identity">
+                                <span
+                                  className="organization-mark"
+                                  style={
+                                    organization.branding?.primaryColor
+                                      ? {
+                                          color: organization.branding.primaryColor,
+                                          borderColor: `color-mix(in srgb, ${organization.branding.primaryColor} 30%, var(--admin-line))`,
+                                        }
+                                      : undefined
+                                  }
+                                  aria-hidden="true"
+                                >
+                                  <Icon name="organizations" />
+                                </span>
+                                <span>
+                                  <span className="org-table-name-row">
+                                    <strong>{organization.name}</strong>
+                                    {isSelectedScope && (
+                                      <span className="org-scope-tag">Selected</span>
                                     )}
-                                  </div>
-                                  <span className="mono" style={{ fontSize: '0.78rem', color: 'var(--admin-copy, #64748b)' }}>
-                                    {phone(member.user?.phoneE164) ?? 'Unknown number'}
                                   </span>
-                                </div>
+                                  <span className="organization-code">{organization.code}</span>
+                                </span>
                               </div>
                             </td>
                             <td>
-                              <Badge value={member.status} />
+                              <strong>{organization.district}</strong>
+                              <div className="help-text">{label(organization.type)}</div>
                             </td>
                             <td>
-                              {member.membershipNumber ? (
-                                <span className="mono" style={{ fontWeight: 650, fontSize: '0.82rem', color: 'var(--admin-ink, #0f172a)' }}>
-                                  {member.membershipNumber}
-                                </span>
+                              {canManageWards ? (
+                                <button
+                                  type="button"
+                                  className="org-inline-cell-btn"
+                                  disabled={pending}
+                                  onClick={() =>
+                                    setWardsFor({ id: organization.id, name: organization.name })
+                                  }
+                                >
+                                  <Icon name="mapPin" size={13} />
+                                  <span>
+                                    {wardCount !== undefined && wardCount !== null
+                                      ? `${wardCount} ${wardCount === 1 ? 'ward' : 'wards'}`
+                                      : '…'}
+                                  </span>
+                                </button>
                               ) : (
-                                <span className="help-text">Not assigned</span>
+                                <span className="sc-spec-chip">
+                                  {wardCount !== undefined && wardCount !== null
+                                    ? `${wardCount} ${wardCount === 1 ? 'ward' : 'wards'}`
+                                    : '…'}
+                                </span>
                               )}
                             </td>
                             <td>
-                              <div style={{ fontSize: '0.82rem', color: 'var(--admin-copy, #334155)' }}>
-                                {member.ward ? (
-                                  `Ward ${member.ward.wardNumber}`
-                                ) : (
-                                  <span className="help-text">No ward</span>
-                                )}
-                              </div>
-                              <div
-                                style={{ fontSize: '0.74rem', marginTop: '2px' }}
-                                className={member.nocStatus === 'APPROVED' ? 'help-text' : 'mono'}
-                              >
-                                {member.nocStatus
-                                  ? `NOC ${NOC_STATUS[member.nocStatus].toLowerCase()}`
-                                  : 'No NOC yet'}
-                              </div>
+                              {organization.branding ? (
+                                <button
+                                  type="button"
+                                  className="org-inline-branding-btn"
+                                  disabled={!canEditBranding || pending}
+                                  onClick={() => openBrandingEditor(organization)}
+                                >
+                                  <span
+                                    className="swatch"
+                                    style={{ background: organization.branding.primaryColor }}
+                                    title={organization.branding.primaryColor}
+                                  />
+                                  <span
+                                    className="swatch"
+                                    style={{ background: organization.branding.secondaryColor }}
+                                    title={organization.branding.secondaryColor}
+                                  />
+                                  <span>{organization.branding.appDisplayName}</span>
+                                </button>
+                              ) : canEditBranding ? (
+                                <button
+                                  type="button"
+                                  className="org-inline-cell-btn is-muted"
+                                  disabled={pending}
+                                  onClick={() => openBrandingEditor(organization)}
+                                >
+                                  <Icon name="palette" size={13} />
+                                  <span>Set up theme</span>
+                                </button>
+                              ) : (
+                                <span className="branding-empty">
+                                  <i />
+                                  Not configured
+                                </span>
+                              )}
                             </td>
                             <td>
-                              <span style={{ fontSize: '0.80rem', color: 'var(--admin-copy, #334155)' }}>
-                                {member.roleGrants
-                                  .filter((grant) => grant.status === 'ACTIVE')
-                                  .map((grant) => label(grant.role))
-                                  .join(', ') || <span className="help-text">None</span>}
+                              <span className={`sc-status-pill ${statusTone}`}>
+                                <i aria-hidden="true" /> {label(organization.status)}
                               </span>
                             </td>
                             <td style={{ textAlign: 'right' }}>
-                              <button
-                                className={`btn btn-sm ${['APPLIED', 'PENDING_REVIEW'].includes(member.status) ? 'btn-primary' : 'btn-secondary'}`}
-                                disabled={pending}
-                                onClick={() => review(member)}
-                                style={{ fontSize: '0.78rem', padding: '5px 12px' }}
-                              >
-                                {['APPLIED', 'PENDING_REVIEW'].includes(member.status)
-                                  ? 'Review →'
-                                  : 'View →'}
-                              </button>
+                              <div className="org-row-actions">
+                                {!isSelectedScope ? (
+                                  <button
+                                    type="button"
+                                    className="btn btn-primary btn-sm"
+                                    disabled={pending}
+                                    onClick={() => changeScope(organization.id)}
+                                  >
+                                    Switch
+                                  </button>
+                                ) : canManageWards ? (
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary btn-sm"
+                                    disabled={pending}
+                                    onClick={() =>
+                                      setWardsFor({ id: organization.id, name: organization.name })
+                                    }
+                                  >
+                                    <Icon name="mapPin" size={14} /> Wards
+                                  </button>
+                                ) : null}
+
+                                {(isGlobal || canEditBranding || canManageWards) && (
+                                  <button
+                                    type="button"
+                                    className="org-manage-trigger"
+                                    aria-haspopup="menu"
+                                    aria-expanded={orgMenu?.orgId === organization.id}
+                                    disabled={pending}
+                                    onClick={(e) => toggleOrgMenu(organization.id, e.currentTarget)}
+                                  >
+                                    <Icon name="sliders" size={14} />
+                                    <span>Manage</span>
+                                    <Icon name="chevronDown" size={13} />
+                                  </button>
+                                )}
+                              </div>
                             </td>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                    {!loading && !error && view.total === 0 && (
-                      <p className="empty-state">No memberships match this filter.</p>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {/* Floating Organization Actions Popover Menu */}
+              {orgMenu && menuOrg && (
+                <>
+                  <div
+                    className="org-menu-backdrop"
+                    aria-hidden="true"
+                    onClick={() => setOrgMenu(null)}
+                  />
+                  <div
+                    className="org-actions-popover"
+                    role="menu"
+                    aria-label={`Actions for ${menuOrg.name}`}
+                    style={{
+                      top: orgMenu.top,
+                      bottom: orgMenu.bottom,
+                      right: orgMenu.right,
+                    }}
+                  >
+                    <div className="org-popover-header">
+                      <strong>{menuOrg.name}</strong>
+                      <span>{menuOrg.code} · Chapter settings</span>
+                    </div>
+
+                    {(isGlobal ||
+                      (menuOrg.id === tenant &&
+                        (localRoles.includes('MUNICIPALITY_ADMIN') ||
+                          localRoles.includes('COORDINATOR')))) && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="org-popover-item"
+                        onClick={() => {
+                          setOrgMenu(null);
+                          setWardsFor({ id: menuOrg.id, name: menuOrg.name });
+                        }}
+                      >
+                        <span className="org-popover-icon">
+                          <Icon name="mapPin" size={16} />
+                        </span>
+                        <div>
+                          <strong>Manage wards</strong>
+                          <small>Ward directory &amp; NOC signatories</small>
+                        </div>
+                      </button>
+                    )}
+
+                    {(isGlobal ||
+                      (menuOrg.id === tenant && localRoles.includes('MUNICIPALITY_ADMIN'))) && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="org-popover-item"
+                        onClick={() => openBrandingEditor(menuOrg)}
+                      >
+                        <span className="org-popover-icon">
+                          <Icon name="palette" size={16} />
+                        </span>
+                        <div>
+                          <strong>Mobile app branding</strong>
+                          <small>Brand colors &amp; display name</small>
+                        </div>
+                      </button>
+                    )}
+
+                    {isGlobal && (
+                      <>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="org-popover-item"
+                          onClick={() => {
+                            setOrgMenu(null);
+                            changeScope(menuOrg.id);
+                            changeTab('memberships');
+                            setStatus('APPROVED');
+                          }}
+                        >
+                          <span className="org-popover-icon">
+                            <Icon name="users" size={16} />
+                          </span>
+                          <div>
+                            <strong>Municipality admins</strong>
+                            <small>Assign or review chapter roles</small>
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="org-popover-item"
+                          onClick={() => {
+                            setOrgMenu(null);
+                            setManaged(menuOrg.id);
+                          }}
+                        >
+                          <span className="org-popover-icon">
+                            <Icon name="operations" size={16} />
+                          </span>
+                          <div>
+                            <strong>API keys &amp; app builds</strong>
+                            <small>Keys, webhooks &amp; mobile packages</small>
+                          </div>
+                        </button>
+
+                        <div className="org-popover-divider" role="separator" />
+
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="org-popover-item is-warning-item"
+                          onClick={() => openStatusEditor(menuOrg)}
+                        >
+                          <span className="org-popover-icon">
+                            <Icon name="safety" size={16} />
+                          </span>
+                          <div>
+                            <strong>Change chapter status</strong>
+                            <small>Active, draft, suspended or archived</small>
+                          </div>
+                        </button>
+                      </>
                     )}
                   </div>
                 </>
               )}
-              {detail &&
-                // Rendered on <body> so it stays usable while the page behind is inert.
-                createPortal(
-                  <>
-                    <div className="drawer-backdrop" onClick={() => !pending && setDetail(null)} />
-                    <aside
-                      className="drawer"
-                      data-admin-theme={theme ?? 'light'}
-                      role="dialog"
-                      aria-modal="true"
-                      aria-labelledby="membership-title"
-                      inert={action !== null}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Escape' && !pending) setDetail(null);
+            </div>
+          )}
+          {tab === 'memberships' && (
+            <div className="mbr-dashboard">
+              {tenant === 'GLOBAL' ? (
+                <section className="na-org-picker-card" aria-labelledby="mbr-picker-title">
+                  <div className="na-picker-head">
+                    <span className="na-picker-icon" aria-hidden="true">
+                      <Icon name="memberships" size={20} />
+                    </span>
+                    <div>
+                      <h2 id="mbr-picker-title">Select a municipality to manage memberships</h2>
+                      <p>
+                        Choose an organization below to review applications, verify ward NOCs, and manage volunteer or staff roles.
+                      </p>
+                    </div>
+                  </div>
+                  {organizations.length > 0 ? (
+                    <div className="na-picker-grid">
+                      {organizations.map((org) => (
+                        <button
+                          key={org.id}
+                          type="button"
+                          className="na-picker-item"
+                          onClick={() => changeScope(org.id)}
+                        >
+                          <span className="na-picker-mark" aria-hidden="true">
+                            <Icon name="organizations" size={18} />
+                          </span>
+                          <span className="na-picker-copy">
+                            <strong>{org.name}</strong>
+                            <small>
+                              {org.district} · {org.code}
+                            </small>
+                          </span>
+                          <span className="na-picker-cta">
+                            Open directory <Icon name="arrowRight" size={14} />
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="help-text">No municipalities registered yet.</p>
+                  )}
+                </section>
+              ) : (
+                <>
+                  {/* Row 1: Interactive Memberships Summary KPI Cards */}
+                  <div className="coordinator-kpi-row">
+                    <button
+                      type="button"
+                      className="modern-kpi-card kpi-tone-blue org-kpi-btn"
+                      style={
+                        {
+                          '--kpi-color': '#2f63e6',
+                          '--kpi-glow': 'rgba(47, 99, 230, 0.10)',
+                        } as React.CSSProperties
+                      }
+                      onClick={() => {
+                        setStatus('');
+                        setMemberVerifiedOnly(false);
+                        setOffset(0);
                       }}
                     >
-                      <div className="drawer-header">
-                        <div className="membership-profile-summary">
-                          <span className="membership-profile-avatar"><Icon name="users" /></span>
-                          <div className="membership-profile-copy">
-                            <span className="membership-review-kicker">MEMBERSHIP REVIEW</span>
-                            <h2 id="membership-title">
-                              {detail.membership.user?.fullName ??
-                                phone(detail.membership.user?.phoneE164) ??
-                                'Membership'}
-                            </h2>
-                            <div className="membership-profile-meta">
-                              <Badge value={detail.membership.status} />
-                              {detail.membership.membershipNumber && (
-                                <span className="membership-number-chip">
-                                  Member no. {detail.membership.membershipNumber}
-                                </span>
-                              )}
-                              {detail.membership.user?.fullName && (
-                                <span className="membership-phone-chip">
-                                  {phone(detail.membership.user.phoneE164)}
-                                </span>
-                              )}
-                            </div>
-                          </div>
+                      <div className="kpi-card-header">
+                        <span className="kpi-card-label">Total Members</span>
+                        <div className="kpi-card-icon" aria-hidden="true">
+                          <Icon name="users" size={18} />
                         </div>
-                        <button
-                          className="icon-button"
-                          aria-label="Close review"
-                          title="Close"
-                          disabled={pending}
-                          autoFocus
-                          onClick={() => setDetail(null)}
-                        >
-                          <Icon name="close" />
-                        </button>
                       </div>
-                      <div className="drawer-body">
-                        <section className="drawer-section">
-                          <h3>Application</h3>
-                          <dl className="facts">
-                            <dt>Asked to join as</dt>
-                            <dd>
-                              {detail.membership.requestedRole
-                                ? label(detail.membership.requestedRole)
-                                : 'Not stated'}
-                            </dd>
-                            {detail.membership.applicationNotes && (
-                              <>
-                                <dt>Applicant note</dt>
-                                <dd>{detail.membership.applicationNotes}</dd>
-                              </>
-                            )}
-                            {detail.membership.applicationDetails?.participationIntent && (
-                              <>
-                                <dt>Participation preference</dt>
-                                <dd>
-                                  {detail.membership.applicationDetails.participationIntent ===
-                                  'BOTH'
-                                    ? 'Give time and request help'
-                                    : detail.membership.applicationDetails.participationIntent ===
-                                        'HELP'
-                                      ? 'Request help'
-                                      : 'Give time'}
-                                </dd>
-                                {detail.membership.applicationDetails.helpFor && (
-                                  <>
-                                    <dt>Help requested for</dt>
-                                    <dd>
-                                      {detail.membership.applicationDetails.helpFor === 'CAREGIVER'
-                                        ? 'Someone they care for'
-                                        : 'The applicant'}
-                                      <div className="help-text">
-                                        Review eligibility and roles separately.
-                                      </div>
-                                    </dd>
-                                  </>
-                                )}
-                              </>
-                            )}
-                            {detail.membership.applicationDetails?.volunteer && (
-                              <>
-                                <dt>Travel</dt>
-                                <dd>
-                                  Up to{' '}
-                                  {detail.membership.applicationDetails.volunteer.maxTravelRadiusKm}{' '}
-                                  km
-                                  {detail.membership.applicationDetails.volunteer
-                                    .availableAtShortNotice
-                                    ? ', available at short notice'
-                                    : ''}
-                                </dd>
-                                <dt>Usual days</dt>
-                                <dd>
-                                  {listed(detail.membership.applicationDetails.volunteer.usualDays)}
-                                </dd>
-                                <dt>Usual times</dt>
-                                <dd>
-                                  {listed(
-                                    detail.membership.applicationDetails.volunteer.usualTimes,
-                                  )}
-                                </dd>
-                                <dt>Claimed skills</dt>
-                                <dd>
-                                  {listed(
-                                    detail.membership.applicationDetails.volunteer.skillCodes,
-                                  )}
-                                  <div className="help-text">Verify each skill after approval.</div>
-                                </dd>
-                              </>
-                            )}
-                            {detail.membership.rejectionReason && (
-                              <>
-                                <dt>Rejection reason</dt>
-                                <dd>{detail.membership.rejectionReason}</dd>
-                              </>
-                            )}
-                            <dt>User ID</dt>
-                            <dd className="mono">{detail.membership.userId}</dd>
-                          </dl>
-                        </section>
-                        {isGlobal && (
-                          <section className="drawer-section">
-                            <div className="section-heading">
-                              <h3>Staff sign-in email</h3>
-                              <button
-                                className="btn btn-sm btn-secondary"
-                                onClick={() =>
-                                  openAction({
-                                    title: 'Set staff sign-in email',
-                                    fields: [
-                                      {
-                                        key: 'email',
-                                        label: 'Email (leave empty to remove)',
-                                        type: 'email',
-                                        optional: true,
-                                        maxLength: 254,
-                                      },
-                                    ],
-                                    submit: (values) =>
-                                      backend(
-                                        `/admin/users/${detail.membership.userId}/email`,
-                                        'PUT',
-                                        { email: values['email'] || null },
-                                      ),
-                                  })
-                                }
-                              >
-                                Set email
-                              </button>
-                            </div>
-                            <p className="help-text">
-                              Coordinators and admins get a code at this address each time they sign
-                              in to this panel. Changing it signs their panel sessions out of staff
-                              powers until they enter a new code.
-                            </p>
-                          </section>
-                        )}
-                        <section className="drawer-section">
-                          <div className="section-heading">
-                            <h3>Name</h3>
-                            <button
-                              className="btn btn-sm btn-secondary"
-                              onClick={() =>
-                                openAction({
-                                  title: 'Edit name',
-                                  description: 'Their full name as it appears on their ID.',
-                                  fields: [
-                                    {
-                                      key: 'fullName',
-                                      label: 'Full name',
-                                      value: detail.membership.user?.fullName ?? '',
-                                      minLength: 2,
-                                      maxLength: 100,
-                                    },
-                                  ],
-                                  submit: (values) =>
-                                    backend(`${membershipBase}/name`, 'PATCH', values),
-                                  successMessage: () => 'Name saved.',
-                                })
-                              }
-                            >
-                              Edit name
-                            </button>
-                          </div>
-                        </section>
-                        <WardNocSection
-                          organizationId={detail.membership.organizationId}
-                          ward={detail.membership.ward}
-                          noc={detail.membership.noc}
-                          canReview={
-                            detail.membership.userId !== profile?.id &&
-                            ['APPLIED', 'PENDING_REVIEW', 'REJECTED', 'APPROVED'].includes(
-                              detail.membership.status,
-                            )
-                          }
-                          openAction={openAction}
-                          onExpired={expired}
+                      <div className="kpi-card-body">
+                        <strong className="kpi-card-value">{view.total.toLocaleString('en-IN')}</strong>
+                      </div>
+                      <div className="kpi-card-footer">
+                        <span className="kpi-card-pill">
+                          <span className="kpi-pill-dot" aria-hidden="true" />
+                          {selectedOrg?.name ?? 'Registered in chapter'}
+                        </span>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="modern-kpi-card kpi-tone-amber org-kpi-btn"
+                      style={
+                        {
+                          '--kpi-color': '#d97706',
+                          '--kpi-glow': 'rgba(217, 119, 6, 0.10)',
+                        } as React.CSSProperties
+                      }
+                      onClick={() => {
+                        setStatus(status === 'APPLIED' ? '' : 'APPLIED');
+                        setOffset(0);
+                      }}
+                    >
+                      <div className="kpi-card-header">
+                        <span className="kpi-card-label">Awaiting Review</span>
+                        <div className="kpi-card-icon" aria-hidden="true">
+                          <Icon name="clock" size={18} />
+                        </div>
+                      </div>
+                      <div className="kpi-card-body">
+                        <strong className="kpi-card-value">
+                          {pendingMembersOnPage.toLocaleString('en-IN')}
+                        </strong>
+                      </div>
+                      <div className="kpi-card-footer">
+                        <span className="kpi-card-pill">
+                          <span className="kpi-pill-dot" aria-hidden="true" />
+                          {pendingMembersOnPage > 0
+                            ? 'Click to review applications →'
+                            : 'No pending applications on page'}
+                        </span>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="modern-kpi-card kpi-tone-emerald org-kpi-btn"
+                      style={
+                        {
+                          '--kpi-color': '#16a34a',
+                          '--kpi-glow': 'rgba(22, 163, 74, 0.10)',
+                        } as React.CSSProperties
+                      }
+                      onClick={() => {
+                        setStatus(status === 'APPROVED' ? '' : 'APPROVED');
+                        setOffset(0);
+                      }}
+                    >
+                      <div className="kpi-card-header">
+                        <span className="kpi-card-label">Active Members</span>
+                        <div className="kpi-card-icon" aria-hidden="true">
+                          <Icon name="check" size={18} />
+                        </div>
+                      </div>
+                      <div className="kpi-card-body">
+                        <strong className="kpi-card-value">
+                          {activeMembersOnPage.toLocaleString('en-IN')}
+                        </strong>
+                      </div>
+                      <div className="kpi-card-footer">
+                        <span className="kpi-card-pill">
+                          <span className="kpi-pill-dot" aria-hidden="true" />
+                          Approved &amp; active on page
+                        </span>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="modern-kpi-card kpi-tone-purple org-kpi-btn"
+                      style={
+                        {
+                          '--kpi-color': '#7c3aed',
+                          '--kpi-glow': 'rgba(124, 58, 237, 0.10)',
+                        } as React.CSSProperties
+                      }
+                      onClick={() => setMemberVerifiedOnly((v) => !v)}
+                    >
+                      <div className="kpi-card-header">
+                        <span className="kpi-card-label">ID Verified</span>
+                        <div className="kpi-card-icon" aria-hidden="true">
+                          <Icon name="safety" size={18} />
+                        </div>
+                      </div>
+                      <div className="kpi-card-body">
+                        <strong className="kpi-card-value">
+                          {verifiedMembersOnPage.toLocaleString('en-IN')}
+                        </strong>
+                      </div>
+                      <div className="kpi-card-footer">
+                        <span className="kpi-card-pill">
+                          <span className="kpi-pill-dot" aria-hidden="true" />
+                          {memberVerifiedOnly ? 'Showing verified only ✓' : 'Government ID verified'}
+                        </span>
+                      </div>
+                    </button>
+                  </div>
+
+                  {/* Row 2: One-Click Status Strip & Smart Filter Bar */}
+                  <div className="na-card sc-filter-card">
+                    <div className="sc-category-strip" role="group" aria-label="Filter memberships by status">
+                      {[
+                        { value: '', text: 'All members' },
+                        { value: 'APPLIED', text: 'Applied' },
+                        { value: 'PENDING_REVIEW', text: 'Pending review' },
+                        { value: 'APPROVED', text: 'Approved' },
+                        { value: 'REJECTED', text: 'Rejected' },
+                        { value: 'SUSPENDED', text: 'Suspended' },
+                      ].map((item) => (
+                        <button
+                          key={item.value || 'ALL'}
+                          type="button"
+                          className="sc-cat-pill"
+                          disabled={pending}
+                          aria-pressed={status === item.value}
+                          onClick={() => {
+                            setStatus(item.value);
+                            setOffset(0);
+                          }}
+                        >
+                          {item.text}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="sc-filter-controls">
+                      <div className="sc-search-box">
+                        <Icon name="search" size={16} />
+                        <input
+                          type="search"
+                          aria-label="Search memberships"
+                          placeholder="Search by member name, membership number, or phone…"
+                          value={searchText}
+                          onChange={(event) => setSearchText(event.target.value)}
                         />
-                        <section className="drawer-section">
-                          <h3>Supporting documents</h3>
-                          {detail.documents.filter((d) => d.documentType !== 'WARD_NOC').length ===
-                            0 && <p className="help-text">No supporting documents submitted.</p>}
-                          {detail.documents
-                            .filter((d) => d.documentType !== 'WARD_NOC')
-                            .map((document) => (
-                              <div className="document-row" key={document.id}>
-                                <div>
-                                  {label(document.documentType)}{' '}
-                                  <Badge value={document.reviewStatus} />
-                                  <div className="mono">{document.storageKey}</div>
+                        {searchText && (
+                          <button
+                            type="button"
+                            className="sc-clear-icon"
+                            title="Clear search"
+                            aria-label="Clear search"
+                            onClick={() => setSearchText('')}
+                          >
+                            <Icon name="close" size={14} />
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="sc-dropdown-group">
+                        <select
+                          className="form-input"
+                          aria-label="Filter by role"
+                          value={memberRoleFilter}
+                          onChange={(e) => setMemberRoleFilter(e.target.value)}
+                        >
+                          <option value="ALL">All active roles</option>
+                          <option value="VOLUNTEER">Volunteer</option>
+                          <option value="BENEFICIARY">Beneficiary</option>
+                          <option value="COORDINATOR">Coordinator</option>
+                          <option value="MUNICIPALITY_ADMIN">Municipality Admin</option>
+                          <option value="NONE">No active role</option>
+                        </select>
+
+                        <select
+                          className="form-input"
+                          aria-label="Filter by NOC status"
+                          value={memberNocFilter}
+                          onChange={(e) => setMemberNocFilter(e.target.value)}
+                        >
+                          <option value="ALL">All ward NOC states</option>
+                          <option value="APPROVED">NOC accepted</option>
+                          <option value="PENDING">NOC waiting for review</option>
+                          <option value="REJECTED">NOC rejected</option>
+                          <option value="NONE">No NOC uploaded</option>
+                        </select>
+
+                        {hasMemberFilters && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => {
+                              setStatus('');
+                              setSearchText('');
+                              setMemberRoleFilter('ALL');
+                              setMemberNocFilter('ALL');
+                              setMemberVerifiedOnly(false);
+                              setOffset(0);
+                            }}
+                          >
+                            Reset
+                          </button>
+                        )}
+                      </div>
+
+                      <span className="sc-match-count">
+                        Showing <strong>{filteredMemberships.length}</strong> of{' '}
+                        {view.total.toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Row 3: Memberships Directory Table */}
+                  <div className="table-container glass-panel modern-table-container">
+                    <table className="custom-table mbr-table">
+                      <thead>
+                        <tr>
+                          <th style={{ width: '27%' }}>Member</th>
+                          <th style={{ width: '16%' }}>Member ID &amp; Intent</th>
+                          <th style={{ width: '19%' }}>Ward &amp; NOC</th>
+                          <th style={{ width: '16%' }}>Active Roles</th>
+                          <th style={{ width: '11%' }}>Status</th>
+                          <th style={{ width: '11%', textAlign: 'right' }}>Action</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredMemberships.map((member) => {
+                          const isPendingReview = ['APPLIED', 'PENDING_REVIEW'].includes(
+                            member.status,
+                          );
+                          const isApproved = member.status === 'APPROVED';
+                          const statusTone = isApproved
+                            ? 'is-active'
+                            : isPendingReview
+                              ? 'is-paused'
+                              : member.status === 'SUSPENDED'
+                                ? 'is-inactive'
+                                : 'is-draft';
+                          const activeRoles = member.roleGrants.filter(
+                            (grant) => grant.status === 'ACTIVE',
+                          );
+                          const pendingRoles = member.roleGrants.filter(
+                            (grant) => grant.status === 'PENDING_APPROVAL',
+                          );
+                          const isIdVerified =
+                            member.user?.verifiedIdentity?.verificationStatus === 'VERIFIED';
+                          const nocTone =
+                            member.nocStatus === 'APPROVED'
+                              ? 'is-open'
+                              : member.nocStatus === 'PENDING'
+                                ? 'is-warn'
+                                : member.nocStatus === 'REJECTED'
+                                  ? 'is-danger'
+                                  : '';
+
+                          return (
+                            <tr
+                              key={member.id}
+                              className="mbr-row"
+                              onClick={() => review(member)}
+                            >
+                              <td>
+                                <div className="mbr-identity">
+                                  <div
+                                    className={`mbr-avatar ${isApproved ? 'is-approved' : isPendingReview ? 'is-pending' : 'is-muted'}`}
+                                    aria-hidden="true"
+                                  >
+                                    {(
+                                      member.user?.fullName ||
+                                      member.membershipNumber ||
+                                      'M'
+                                    )[0]?.toUpperCase()}
+                                  </div>
+                                  <div className="mbr-identity-copy">
+                                    <div className="mbr-name-row">
+                                      <strong>
+                                        {member.user?.fullName || 'Applicant · Name pending'}
+                                      </strong>
+                                      {isIdVerified && (
+                                        <span className="mbr-verified-pill" title="Government ID Verified">
+                                          <Icon name="check" size={11} /> ID Verified
+                                        </span>
+                                      )}
+                                    </div>
+                                    <span className="mbr-phone mono">
+                                      {phone(member.user?.phoneE164) ?? 'Unknown phone'}
+                                    </span>
+                                  </div>
                                 </div>
-                                <button
-                                  className="btn btn-sm btn-secondary"
-                                  onClick={() =>
-                                    openAction({
-                                      title: 'Review document',
-                                      fields: [
-                                        {
-                                          key: 'status',
-                                          label: 'Review decision',
-                                          options: ['APPROVED', 'REJECTED'],
-                                        },
-                                        { key: 'notes', label: 'Review notes', optional: true },
-                                      ],
-                                      submit: (values) =>
-                                        backend(
-                                          `/organizations/${detail.membership.organizationId}/memberships/documents/${document.id}/review`,
-                                          'PATCH',
-                                          values,
-                                        ),
-                                    })
-                                  }
-                                >
-                                  Review
-                                </button>
-                              </div>
-                            ))}
-                        </section>
-                        <section className="drawer-section">
-                          <div className="section-heading">
-                            <h3>Active roles</h3>
-                            {canManageRoles && detail.membership.status === 'APPROVED' && (
-                              <button
-                                className="btn btn-sm btn-secondary"
-                                onClick={() =>
-                                  openAction({
-                                    title: 'Grant organization role',
-                                    fields: [{ key: 'role', label: 'Role', options: initialRoles }],
-                                    submit: (values) =>
-                                      backend(`${membershipBase}/roles`, 'POST', values),
-                                  })
-                                }
-                              >
-                                <Icon name="plus" />
-                                Grant role
-                              </button>
-                            )}
-                          </div>
-                          {detail.membership.roleGrants.filter((grant) => grant.status === 'ACTIVE')
-                            .length === 0 && <p className="help-text">No active roles.</p>}
-                          {detail.membership.roleGrants
-                            .filter((grant) => grant.status === 'ACTIVE')
-                            .map((grant) => (
-                              <div className="document-row membership-role-row" key={grant.id}>
-                                <span className="membership-role-label">{label(grant.role)}</span>
-                                {canManageRoles &&
-                                  grant.role !== 'SUPER_ADMIN' &&
-                                  (isGlobal || grant.role !== 'MUNICIPALITY_ADMIN') && (
-                                    <button
-                                      className="btn btn-sm btn-danger"
-                                      onClick={() =>
-                                        openAction({
-                                          title: `Revoke ${label(grant.role)} role`,
-                                          fields: [{ key: 'reason', label: 'Revocation reason' }],
-                                          submit: (values) =>
-                                            backend(
-                                              `${membershipBase}/roles/${grant.id}`,
-                                              'DELETE',
-                                              values,
-                                            ),
-                                        })
-                                      }
-                                    >
-                                      Revoke
-                                    </button>
+                              </td>
+
+                              <td>
+                                <div className="mbr-id-cell">
+                                  {member.membershipNumber ? (
+                                    <code className="sc-code-tag">{member.membershipNumber}</code>
+                                  ) : (
+                                    <span className="mbr-unassigned">Pending number</span>
                                   )}
-                              </div>
-                            ))}
-                          {detail.membership.roleGrants
-                            .filter((grant) => grant.status === 'PENDING_APPROVAL')
-                            .map((grant) => (
-                              <div className="document-row membership-role-row pending-role-row" key={grant.id}>
-                                <div className="membership-pending-role-copy">
-                                  <span className="membership-role-label">{label(grant.role)}</span>
-                                  <span className="membership-role-pending-note">Waiting for approval by another Super Admin</span>
+                                  <small>
+                                    {member.requestedRole
+                                      ? `Joined as ${label(member.requestedRole)}`
+                                      : member.applicationDetails?.participationIntent === 'BOTH'
+                                        ? 'Give & receive help'
+                                        : member.applicationDetails?.participationIntent === 'HELP'
+                                          ? 'Requests help'
+                                          : 'Community member'}
+                                  </small>
                                 </div>
-                                {isGlobal && (
-                                  <div className="membership-role-actions">
+                              </td>
+
+                              <td>
+                                <div className="mbr-ward-cell">
+                                  <strong>
+                                    {member.ward
+                                      ? `Ward ${member.ward.wardNumber}${member.ward.name ? ` · ${member.ward.name}` : ''}`
+                                      : 'No ward selected'}
+                                  </strong>
+                                  <span className={`mbr-noc-chip ${nocTone}`}>
+                                    <i aria-hidden="true" />
+                                    {member.nocStatus
+                                      ? `NOC ${NOC_STATUS[member.nocStatus].toLowerCase()}`
+                                      : 'No NOC uploaded'}
+                                  </span>
+                                </div>
+                              </td>
+
+                              <td>
+                                {activeRoles.length > 0 || pendingRoles.length > 0 ? (
+                                  <div className="mbr-roles-wrap">
+                                    {activeRoles.map((grant) => (
+                                      <span key={grant.id} className="sc-spec-chip is-skill">
+                                        {label(grant.role)}
+                                      </span>
+                                    ))}
+                                    {pendingRoles.map((grant) => (
+                                      <span key={grant.id} className="sc-spec-chip is-warn">
+                                        {label(grant.role)} (pending)
+                                      </span>
+                                    ))}
+                                  </div>
+                                ) : (
+                                  <span className="mbr-unassigned">No active role</span>
+                                )}
+                              </td>
+
+                              <td>
+                                <span className={`sc-status-pill ${statusTone}`}>
+                                  <i aria-hidden="true" /> {label(member.status)}
+                                </span>
+                              </td>
+
+                              <td
+                                style={{ textAlign: 'right' }}
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <button
+                                  type="button"
+                                  className={`btn btn-sm ${isPendingReview ? 'btn-primary' : 'btn-secondary'}`}
+                                  disabled={pending}
+                                  onClick={() => review(member)}
+                                >
+                                  {isPendingReview ? 'Review' : 'Manage'}
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+
+                        {!loading && !error && filteredMemberships.length === 0 && (
+                          <tr>
+                            <td colSpan={6} className="sc-proposals-empty-cell">
+                              <div className="sc-proposals-empty">
+                                <span className="sc-empty-icon" aria-hidden="true">
+                                  <Icon name="users" size={22} />
+                                </span>
+                                <strong>
+                                  {hasMemberFilters
+                                    ? 'No memberships match your current filters'
+                                    : 'No memberships in this municipality yet'}
+                                </strong>
+                                <p>
+                                  {hasMemberFilters
+                                    ? 'Try clearing your search query or switching back to All members.'
+                                    : 'When residents apply to join this chapter through the mobile app, their applications appear here for review.'}
+                                </p>
+                                {hasMemberFilters && (
+                                  <div className="sc-empty-actions">
                                     <button
-                                      className="btn btn-sm btn-success"
-                                      onClick={() =>
-                                        openAction({
-                                          title: 'Approve Super Admin',
-                                          submitLabel: 'Approve',
-                                          description:
-                                            'This person gets full platform access. Only a Super Admin other than the one who asked can approve.',
-                                          fields: [],
-                                          submit: () =>
-                                            backend(
-                                              `/admin/organizations/${detail.membership.organizationId}/roles/${grant.id}/approve`,
-                                              'POST',
-                                              {},
-                                            ),
-                                        })
-                                      }
+                                      type="button"
+                                      className="btn btn-secondary btn-sm"
+                                      onClick={() => {
+                                        setStatus('');
+                                        setSearchText('');
+                                        setMemberRoleFilter('ALL');
+                                        setMemberNocFilter('ALL');
+                                        setMemberVerifiedOnly(false);
+                                        setOffset(0);
+                                      }}
                                     >
-                                      Approve
-                                    </button>{' '}
-                                    <button
-                                      className="btn btn-sm btn-danger"
-                                      onClick={() =>
-                                        openAction({
-                                          title: 'Cancel Super Admin request',
-                                          submitLabel: 'Cancel request',
-                                          fields: [{ key: 'reason', label: 'Reason' }],
-                                          submit: (values) =>
-                                            backend(
-                                              `/admin/organizations/${detail.membership.organizationId}/roles/${grant.id}`,
-                                              'DELETE',
-                                              values,
-                                            ),
-                                        })
-                                      }
-                                    >
-                                      Cancel
+                                      Reset filters
                                     </button>
                                   </div>
                                 )}
                               </div>
-                            ))}
-                        </section>
-                      </div>
-                      {['APPLIED', 'PENDING_REVIEW'].includes(detail.membership.status) && (
-                        <div className="drawer-footer">
-                          <button
-                            className="btn btn-danger"
-                            onClick={() =>
-                              openAction({
-                                title: 'Reject membership',
-                                submitLabel: 'Reject',
-                                fields: [{ key: 'reason', label: 'Rejection reason' }],
-                                submit: (values) =>
-                                  backend(`${membershipBase}/reject`, 'POST', values),
-                              })
-                            }
-                          >
-                            Reject
-                          </button>
-                          {!detail.membership.noc && (
-                            <p className="help-text">
-                              Waiting for the member to upload their ward NOC.
-                            </p>
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+
+              {detail &&
+                // Rendered on <body> so it stays usable while the page behind is inert.
+                createPortal(
+                  (() => {
+                    const m = detail.membership;
+                    const isPendingApp = ['APPLIED', 'PENDING_REVIEW'].includes(m.status);
+                    const isIdVerified =
+                      m.user?.verifiedIdentity?.verificationStatus === 'VERIFIED';
+                    const activeRoles = m.roleGrants.filter((grant) => grant.status === 'ACTIVE');
+                    const pendingRoles = m.roleGrants.filter(
+                      (grant) => grant.status === 'PENDING_APPROVAL',
+                    );
+                    const extraDocs = detail.documents.filter((d) => d.documentType !== 'WARD_NOC');
+                    const orgLabel =
+                      organizations.find((o) => o.id === m.organizationId)?.name ??
+                      selectedOrg?.name ??
+                      'Municipality';
+                    const statusTone =
+                      m.status === 'APPROVED'
+                        ? 'is-active'
+                        : isPendingApp
+                          ? 'is-paused'
+                          : m.status === 'SUSPENDED'
+                            ? 'is-inactive'
+                            : 'is-draft';
+
+                    return (
+                      <>
+                        <div
+                          className="drawer-backdrop"
+                          onClick={() => !pending && setDetail(null)}
+                        />
+                        <aside
+                          className="drawer mbr-drawer"
+                          data-admin-theme={theme ?? 'light'}
+                          role="dialog"
+                          aria-modal="true"
+                          aria-labelledby="membership-title"
+                          inert={action !== null}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Escape' && !pending) setDetail(null);
+                          }}
+                        >
+                          {/* Premium Hero Profile Header */}
+                          <div className="drawer-header mbr-drawer-header">
+                            <div className="mbr-hero-orb" aria-hidden="true" />
+                            <div className="membership-profile-summary">
+                              <span className="membership-profile-avatar">
+                                {(m.user?.fullName || m.membershipNumber || 'M')[0]?.toUpperCase()}
+                              </span>
+                              <div className="membership-profile-copy">
+                                <span className="membership-review-kicker">
+                                  {isPendingApp ? 'APPLICATION REVIEW' : 'MEMBER PROFILE'} ·{' '}
+                                  {orgLabel.toUpperCase()}
+                                </span>
+                                <div className="mbr-drawer-title-row">
+                                  <h2 id="membership-title">
+                                    {m.user?.fullName ?? phone(m.user?.phoneE164) ?? 'Membership'}
+                                  </h2>
+                                  <button
+                                    type="button"
+                                    className="mbr-edit-name-btn"
+                                    onClick={() =>
+                                      openAction({
+                                        title: 'Edit member name',
+                                        description: 'Their full name as it appears on their ID.',
+                                        fields: [
+                                          {
+                                            key: 'fullName',
+                                            label: 'Full name',
+                                            value: m.user?.fullName ?? '',
+                                            minLength: 2,
+                                            maxLength: 100,
+                                          },
+                                        ],
+                                        submit: (values) =>
+                                          backend(`${membershipBase}/name`, 'PATCH', values),
+                                        successMessage: () => 'Name saved.',
+                                      })
+                                    }
+                                  >
+                                    Edit name
+                                  </button>
+                                </div>
+                                <div className="membership-profile-meta">
+                                  <span className={`sc-status-pill ${statusTone}`}>
+                                    <i aria-hidden="true" /> {label(m.status)}
+                                  </span>
+                                  {isIdVerified && (
+                                    <span className="mbr-verified-pill">
+                                      <Icon name="check" size={11} /> ID verified
+                                    </span>
+                                  )}
+                                  {m.membershipNumber && (
+                                    <span className="mbr-meta-chip mono">
+                                      #{m.membershipNumber}
+                                    </span>
+                                  )}
+                                  {m.user?.phoneE164 && (
+                                    <span className="mbr-meta-chip mono">
+                                      {phone(m.user.phoneE164)}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                            <button
+                              className="icon-button mbr-close-btn"
+                              aria-label="Close review"
+                              title="Close"
+                              disabled={pending}
+                              autoFocus
+                              onClick={() => setDetail(null)}
+                            >
+                              <Icon name="close" size={17} />
+                            </button>
+                          </div>
+
+                          {/* Drawer Segmented Sub-Bar */}
+                          <div className="mbr-drawer-subbar">
+                            <div
+                              className="ops-segmented-tabs sc-mode-tabs"
+                              role="tablist"
+                              aria-label="Member review sections"
+                            >
+                              <button
+                                type="button"
+                                role="tab"
+                                className="ops-segmented-tab"
+                                aria-selected={drawerTab === 'application'}
+                                aria-pressed={drawerTab === 'application'}
+                                onClick={() => setDrawerTab('application')}
+                              >
+                                Application &amp; Verification
+                              </button>
+                              <button
+                                type="button"
+                                role="tab"
+                                className="ops-segmented-tab"
+                                aria-selected={drawerTab === 'roles'}
+                                aria-pressed={drawerTab === 'roles'}
+                                onClick={() => setDrawerTab('roles')}
+                              >
+                                Roles &amp; Account
+                                {activeRoles.length + pendingRoles.length > 0 && (
+                                  <span className="sc-tab-badge">
+                                    {activeRoles.length + pendingRoles.length}
+                                  </span>
+                                )}
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="drawer-body mbr-drawer-body">
+                            {drawerTab === 'application' ? (
+                              <>
+                                {/* Connected 3-Step Verification Pipeline */}
+                                {isPendingApp && (
+                                  <div className="mbr-pipeline" aria-label="Onboarding verification steps">
+                                    <div className="mbr-pipe-step is-done">
+                                      <span className="mbr-pipe-badge" aria-hidden="true">
+                                        <Icon name="check" size={13} />
+                                      </span>
+                                      <div className="mbr-pipe-copy">
+                                        <strong>Identity &amp; Phone</strong>
+                                        <small>
+                                          {isIdVerified ? 'Gov ID verified' : 'Phone verified'}
+                                        </small>
+                                      </div>
+                                    </div>
+
+                                    <div
+                                      className={`mbr-pipe-line ${m.noc ? 'is-done' : ''}`}
+                                      aria-hidden="true"
+                                    />
+
+                                    <div
+                                      className={`mbr-pipe-step ${m.noc?.status === 'APPROVED' ? 'is-done' : m.noc ? 'is-active' : 'is-waiting'}`}
+                                    >
+                                      <span className="mbr-pipe-badge" aria-hidden="true">
+                                        <Icon
+                                          name={
+                                            m.noc?.status === 'APPROVED'
+                                              ? 'check'
+                                              : m.noc
+                                                ? 'audit'
+                                                : 'clock'
+                                          }
+                                          size={13}
+                                        />
+                                      </span>
+                                      <div className="mbr-pipe-copy">
+                                        <strong>Ward NOC</strong>
+                                        <small>
+                                          {m.noc?.status === 'APPROVED'
+                                            ? 'NOC accepted'
+                                            : m.noc
+                                              ? 'Ready to inspect'
+                                              : 'Awaiting upload'}
+                                        </small>
+                                      </div>
+                                    </div>
+
+                                    <div
+                                      className={`mbr-pipe-line ${m.noc ? 'is-done' : ''}`}
+                                      aria-hidden="true"
+                                    />
+
+                                    <div
+                                      className={`mbr-pipe-step ${m.noc ? 'is-active' : 'is-locked'}`}
+                                    >
+                                      <span className="mbr-pipe-badge" aria-hidden="true">
+                                        3
+                                      </span>
+                                      <div className="mbr-pipe-copy">
+                                        <strong>Approval</strong>
+                                        <small>
+                                          {m.noc ? 'Ready to approve' : 'Unlocks with NOC'}
+                                        </small>
+                                      </div>
+                                    </div>
+                                  </div>
+                                )}
+
+                                {/* Card 1: Application & Preferences */}
+                                <section className="drawer-section mbr-section-card">
+                                  <div className="mbr-card-head">
+                                    <div className="mbr-card-title">
+                                      <span className="mbr-card-icon is-indigo" aria-hidden="true">
+                                        <Icon name="requests" size={16} />
+                                      </span>
+                                      <div>
+                                        <h3>Application &amp; Preferences</h3>
+                                        <p>Requested role, availability, and community intent</p>
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  <div className="mbr-facts-grid">
+                                    <div className="mbr-spec-card">
+                                      <span className="mbr-spec-icon is-blue" aria-hidden="true">
+                                        <Icon name="users" size={16} />
+                                      </span>
+                                      <div className="mbr-spec-copy">
+                                        <span>Requested role</span>
+                                        <strong>
+                                          {m.requestedRole
+                                            ? label(m.requestedRole)
+                                            : 'Volunteer (default)'}
+                                        </strong>
+                                        <small>Initial chapter membership</small>
+                                      </div>
+                                    </div>
+
+                                    <div className="mbr-spec-card">
+                                      <span className="mbr-spec-icon is-emerald" aria-hidden="true">
+                                        <Icon name="lightning" size={16} />
+                                      </span>
+                                      <div className="mbr-spec-copy">
+                                        <span>Participation</span>
+                                        <strong>
+                                          {m.applicationDetails?.participationIntent === 'BOTH'
+                                            ? 'Give & receive help'
+                                            : m.applicationDetails?.participationIntent === 'HELP'
+                                              ? 'Request help'
+                                              : m.applicationDetails?.participationIntent ===
+                                                  'VOLUNTEER'
+                                                ? 'Give time (Volunteer)'
+                                                : 'Standard member'}
+                                        </strong>
+                                        <small>
+                                          {m.applicationDetails?.helpFor
+                                            ? m.applicationDetails.helpFor === 'CAREGIVER'
+                                              ? 'For someone they care for'
+                                              : 'For the applicant'
+                                            : 'Time-bank exchange'}
+                                        </small>
+                                      </div>
+                                    </div>
+
+                                    {m.applicationDetails?.volunteer && (
+                                      <>
+                                        <div className="mbr-spec-card">
+                                          <span
+                                            className="mbr-spec-icon is-purple"
+                                            aria-hidden="true"
+                                          >
+                                            <Icon name="mapPin" size={16} />
+                                          </span>
+                                          <div className="mbr-spec-copy">
+                                            <span>Travel radius</span>
+                                            <strong>
+                                              Up to{' '}
+                                              {m.applicationDetails.volunteer.maxTravelRadiusKm} km
+                                            </strong>
+                                            <small>
+                                              {m.applicationDetails.volunteer.availableAtShortNotice
+                                                ? 'Available at short notice'
+                                                : 'Scheduled visits'}
+                                            </small>
+                                          </div>
+                                        </div>
+
+                                        <div className="mbr-spec-card">
+                                          <span
+                                            className="mbr-spec-icon is-amber"
+                                            aria-hidden="true"
+                                          >
+                                            <Icon name="calendar" size={16} />
+                                          </span>
+                                          <div className="mbr-spec-copy">
+                                            <span>Usual schedule</span>
+                                            <strong>
+                                              {listed(m.applicationDetails.volunteer.usualDays)}
+                                            </strong>
+                                            <small>
+                                              {listed(m.applicationDetails.volunteer.usualTimes)}
+                                            </small>
+                                          </div>
+                                        </div>
+                                      </>
+                                    )}
+                                  </div>
+
+                                  {m.applicationDetails?.volunteer &&
+                                    m.applicationDetails.volunteer.skillCodes.length > 0 && (
+                                      <div className="mbr-drawer-subblock">
+                                        <span className="mbr-subblock-label">
+                                          Claimed skills (verify credentials after approval)
+                                        </span>
+                                        <div className="mbr-roles-wrap">
+                                          {m.applicationDetails.volunteer.skillCodes.map((code) => (
+                                            <span key={code} className="sc-spec-chip is-skill">
+                                              {label(code)}
+                                            </span>
+                                          ))}
+                                        </div>
+                                      </div>
+                                    )}
+
+                                  {m.applicationNotes && (
+                                    <div className="mbr-note-box">
+                                      <span className="mbr-note-icon" aria-hidden="true">
+                                        <Icon name="complaints" size={15} />
+                                      </span>
+                                      <div>
+                                        <span>Applicant&apos;s note</span>
+                                        <p>{m.applicationNotes}</p>
+                                      </div>
+                                    </div>
+                                  )}
+
+                                  {m.rejectionReason && (
+                                    <div className="mbr-rejection-callout">
+                                      <strong>Rejection reason:</strong> {m.rejectionReason}
+                                    </div>
+                                  )}
+                                </section>
+
+                                {/* Card 2: Ward & NOC Verification */}
+                                <WardNocSection
+                                  organizationId={m.organizationId}
+                                  ward={m.ward}
+                                  noc={m.noc}
+                                  canReview={
+                                    m.userId !== profile?.id &&
+                                    ['APPLIED', 'PENDING_REVIEW', 'REJECTED', 'APPROVED'].includes(
+                                      m.status,
+                                    )
+                                  }
+                                  openAction={openAction}
+                                  onExpired={expired}
+                                />
+
+                                {/* Card 3: Identity & Supporting Documents */}
+                                <section className="drawer-section mbr-section-card">
+                                  <div className="mbr-card-head">
+                                    <div className="mbr-card-title">
+                                      <span
+                                        className="mbr-card-icon is-emerald"
+                                        aria-hidden="true"
+                                      >
+                                        <Icon name="safety" size={16} />
+                                      </span>
+                                      <div>
+                                        <h3>Identity &amp; Supporting Documents</h3>
+                                        <p>Government ID status and uploaded files</p>
+                                      </div>
+                                    </div>
+                                    <span
+                                      className={`sc-status-pill ${isIdVerified ? 'is-active' : 'is-draft'}`}
+                                    >
+                                      <i aria-hidden="true" />{' '}
+                                      {isIdVerified ? 'ID verified' : 'Unverified'}
+                                    </span>
+                                  </div>
+
+                                  <div className="mbr-checklist">
+                                    <div className="mbr-check-row">
+                                      <span
+                                        className={`mbr-check-dot ${isIdVerified ? 'is-done' : 'is-empty'}`}
+                                        aria-hidden="true"
+                                      >
+                                        <Icon name={isIdVerified ? 'check' : 'user'} size={14} />
+                                      </span>
+                                      <div className="mbr-check-copy">
+                                        <strong>
+                                          {isIdVerified
+                                            ? 'Government Identity Verified'
+                                            : 'Identity Verification Pending'}
+                                        </strong>
+                                        <span>
+                                          {m.user?.verifiedIdentity?.documentType
+                                            ? `${label(m.user.verifiedIdentity.documentType)}${m.user.verifiedIdentity.documentLast4 ? ` ending in •••• ${m.user.verifiedIdentity.documentLast4}` : ''}`
+                                            : isIdVerified
+                                              ? 'Identity confirmed on member account.'
+                                              : 'No verified government ID recorded yet.'}
+                                        </span>
+                                      </div>
+                                    </div>
+
+                                    {extraDocs.length === 0 ? (
+                                      <div className="mbr-check-row">
+                                        <span className="mbr-check-dot is-empty" aria-hidden="true">
+                                          <Icon name="inbox" size={14} />
+                                        </span>
+                                        <div className="mbr-check-copy">
+                                          <strong>No extra supporting files</strong>
+                                          <span>
+                                            No additional certificates or documents were attached to this application.
+                                          </span>
+                                        </div>
+                                      </div>
+                                    ) : (
+                                      extraDocs.map((document) => (
+                                        <div className="mbr-check-row" key={document.id}>
+                                          <span
+                                            className="mbr-check-dot is-pending"
+                                            aria-hidden="true"
+                                          >
+                                            <Icon name="audit" size={14} />
+                                          </span>
+                                          <div className="mbr-check-copy">
+                                            <div className="mbr-doc-title">
+                                              <strong>{label(document.documentType)}</strong>
+                                              <Badge value={document.reviewStatus} />
+                                            </div>
+                                            <span className="mono">{document.storageKey}</span>
+                                          </div>
+                                          <button
+                                            type="button"
+                                            className="btn btn-sm btn-secondary"
+                                            onClick={() =>
+                                              openAction({
+                                                title: 'Review document',
+                                                fields: [
+                                                  {
+                                                    key: 'status',
+                                                    label: 'Review decision',
+                                                    options: ['APPROVED', 'REJECTED'],
+                                                  },
+                                                  {
+                                                    key: 'notes',
+                                                    label: 'Review notes',
+                                                    optional: true,
+                                                  },
+                                                ],
+                                                submit: (values) =>
+                                                  backend(
+                                                    `/organizations/${m.organizationId}/memberships/documents/${document.id}/review`,
+                                                    'PATCH',
+                                                    values,
+                                                  ),
+                                              })
+                                            }
+                                          >
+                                            Review
+                                          </button>
+                                        </div>
+                                      ))
+                                    )}
+                                  </div>
+                                </section>
+                              </>
+                            ) : (
+                              <>
+                                {/* Tab 2, Card 1: Organization Roles */}
+                                <section className="drawer-section mbr-section-card">
+                                  <div className="mbr-card-head">
+                                    <div className="mbr-card-title">
+                                      <span className="mbr-card-icon is-blue" aria-hidden="true">
+                                        <Icon name="crown" size={16} />
+                                      </span>
+                                      <div>
+                                        <h3>Organization Roles</h3>
+                                        <p>Chapter permissions and administrative grants</p>
+                                      </div>
+                                    </div>
+                                    {canManageRoles && m.status === 'APPROVED' && (
+                                      <button
+                                        type="button"
+                                        className="btn btn-sm btn-primary"
+                                        onClick={() =>
+                                          openAction({
+                                            title: 'Grant organization role',
+                                            fields: [
+                                              {
+                                                key: 'role',
+                                                label: 'Role',
+                                                options: initialRoles,
+                                              },
+                                            ],
+                                            submit: (values) =>
+                                              backend(`${membershipBase}/roles`, 'POST', values),
+                                          })
+                                        }
+                                      >
+                                        <Icon name="plus" size={14} /> Grant role
+                                      </button>
+                                    )}
+                                  </div>
+
+                                  {activeRoles.length === 0 && pendingRoles.length === 0 && (
+                                    <div className="mbr-check-row">
+                                      <span className="mbr-check-dot is-empty" aria-hidden="true">
+                                        <Icon name="users" size={14} />
+                                      </span>
+                                      <div className="mbr-check-copy">
+                                        <strong>No active roles assigned yet</strong>
+                                        <span>
+                                          {m.status === 'APPROVED'
+                                            ? 'Use "Grant role" above to assign Volunteer, Coordinator, or Municipality Admin access.'
+                                            : 'Initial role is automatically granted as soon as this membership is approved.'}
+                                        </span>
+                                      </div>
+                                    </div>
+                                  )}
+
+                                  {activeRoles.map((grant) => (
+                                    <div
+                                      className="document-row membership-role-row"
+                                      key={grant.id}
+                                    >
+                                      <span className="sc-spec-chip is-skill">
+                                        {label(grant.role)}
+                                      </span>
+                                      {canManageRoles &&
+                                        grant.role !== 'SUPER_ADMIN' &&
+                                        (isGlobal || grant.role !== 'MUNICIPALITY_ADMIN') && (
+                                          <button
+                                            type="button"
+                                            className="btn btn-sm btn-secondary sc-deactivate-btn"
+                                            onClick={() =>
+                                              openAction({
+                                                title: `Revoke ${label(grant.role)} role`,
+                                                fields: [
+                                                  { key: 'reason', label: 'Revocation reason' },
+                                                ],
+                                                submit: (values) =>
+                                                  backend(
+                                                    `${membershipBase}/roles/${grant.id}`,
+                                                    'DELETE',
+                                                    values,
+                                                  ),
+                                              })
+                                            }
+                                          >
+                                            Revoke
+                                          </button>
+                                        )}
+                                    </div>
+                                  ))}
+
+                                  {pendingRoles.map((grant) => (
+                                    <div
+                                      className="document-row membership-role-row pending-role-row"
+                                      key={grant.id}
+                                    >
+                                      <div className="membership-pending-role-copy">
+                                        <span className="sc-spec-chip is-warn">
+                                          {label(grant.role)}
+                                        </span>
+                                        <span className="membership-role-pending-note">
+                                          Waiting for approval by another Super Admin
+                                        </span>
+                                      </div>
+                                      {isGlobal && (
+                                        <div className="membership-role-actions">
+                                          <button
+                                            type="button"
+                                            className="btn btn-sm btn-primary"
+                                            onClick={() =>
+                                              openAction({
+                                                title: 'Approve Super Admin',
+                                                submitLabel: 'Approve',
+                                                description:
+                                                  'This person gets full platform access. Only a Super Admin other than the one who asked can approve.',
+                                                fields: [],
+                                                submit: () =>
+                                                  backend(
+                                                    `/admin/organizations/${m.organizationId}/roles/${grant.id}/approve`,
+                                                    'POST',
+                                                    {},
+                                                  ),
+                                              })
+                                            }
+                                          >
+                                            Approve
+                                          </button>
+                                          <button
+                                            type="button"
+                                            className="btn btn-sm btn-secondary sc-deactivate-btn"
+                                            onClick={() =>
+                                              openAction({
+                                                title: 'Cancel Super Admin request',
+                                                submitLabel: 'Cancel request',
+                                                fields: [{ key: 'reason', label: 'Reason' }],
+                                                submit: (values) =>
+                                                  backend(
+                                                    `/admin/organizations/${m.organizationId}/roles/${grant.id}`,
+                                                    'DELETE',
+                                                    values,
+                                                  ),
+                                              })
+                                            }
+                                          >
+                                            Cancel
+                                          </button>
+                                        </div>
+                                      )}
+                                    </div>
+                                  ))}
+                                </section>
+
+                                {/* Tab 2, Card 2: Account & Staff Sign-In */}
+                                <section className="drawer-section mbr-section-card">
+                                  <div className="mbr-card-head">
+                                    <div className="mbr-card-title">
+                                      <span className="mbr-card-icon is-indigo" aria-hidden="true">
+                                        <Icon name="phoneRecovery" size={16} />
+                                      </span>
+                                      <div>
+                                        <h3>Account &amp; Staff Security</h3>
+                                        <p>System identifier and admin panel verification email</p>
+                                      </div>
+                                    </div>
+                                    {isGlobal && (
+                                      <button
+                                        type="button"
+                                        className="btn btn-sm btn-secondary"
+                                        onClick={() =>
+                                          openAction({
+                                            title: 'Set staff sign-in email',
+                                            fields: [
+                                              {
+                                                key: 'email',
+                                                label: 'Email (leave empty to remove)',
+                                                type: 'email',
+                                                optional: true,
+                                                maxLength: 254,
+                                              },
+                                            ],
+                                            submit: (values) =>
+                                              backend(`/admin/users/${m.userId}/email`, 'PUT', {
+                                                email: values['email'] || null,
+                                              }),
+                                          })
+                                        }
+                                      >
+                                        Set staff email
+                                      </button>
+                                    )}
+                                  </div>
+
+                                  <div className="mbr-account-meta">
+                                    <span>Account UUID</span>
+                                    <code className="sc-code-tag">{m.userId}</code>
+                                  </div>
+                                  {isGlobal && (
+                                    <p className="help-text" style={{ marginTop: '10px' }}>
+                                      Coordinators and admins receive a one-time verification code at their staff email each time they sign into this panel.
+                                    </p>
+                                  )}
+                                </section>
+                              </>
+                            )}
+                          </div>
+
+                          {isPendingApp && (
+                            <div className="drawer-footer mbr-drawer-footer">
+                              <button
+                                type="button"
+                                className="btn mbr-reject-btn"
+                                onClick={() =>
+                                  openAction({
+                                    title: 'Reject membership',
+                                    submitLabel: 'Reject application',
+                                    fields: [{ key: 'reason', label: 'Rejection reason' }],
+                                    submit: (values) =>
+                                      backend(`${membershipBase}/reject`, 'POST', values),
+                                  })
+                                }
+                              >
+                                Reject
+                              </button>
+
+                              <span className="mbr-footer-hint">
+                                <Icon name={m.noc ? 'check' : 'clock'} size={14} />
+                                {m.noc
+                                  ? `Ready · Approves as ${label(m.requestedRole && initialRoles.includes(m.requestedRole) ? m.requestedRole : 'VOLUNTEER')}`
+                                  : 'Awaiting Ward NOC upload'}
+                              </span>
+
+                              <button
+                                type="button"
+                                className="btn mbr-approve-btn"
+                                disabled={!m.noc}
+                                onClick={() => {
+                                  const requested = m.requestedRole;
+                                  const initialRole =
+                                    requested && initialRoles.includes(requested)
+                                      ? requested
+                                      : 'VOLUNTEER';
+                                  openAction({
+                                    title: 'Approve membership',
+                                    submitLabel: 'Approve',
+                                    description: `Approve as ${label(initialRole)}. This also accepts their ward NOC.`,
+                                    fields: [],
+                                    submit: () =>
+                                      backend(`${membershipBase}/approve`, 'POST', { initialRole }),
+                                    successMessage: () => 'Membership approved.',
+                                  });
+                                }}
+                              >
+                                <Icon name="check" size={15} />
+                                Approve membership
+                              </button>
+                            </div>
                           )}
-                          <button
-                            className="btn btn-success"
-                            disabled={!detail.membership.noc}
-                            onClick={() => {
-                              const requested = detail.membership.requestedRole;
-                              const initialRole =
-                                requested && initialRoles.includes(requested)
-                                  ? requested
-                                  : 'VOLUNTEER';
-                              openAction({
-                                title: 'Approve membership',
-                                submitLabel: 'Approve',
-                                description: `Approve as ${label(initialRole)}. This also accepts their ward NOC.`,
-                                fields: [],
-                                submit: () =>
-                                  backend(`${membershipBase}/approve`, 'POST', { initialRole }),
-                                successMessage: () => 'Membership approved.',
-                              });
-                            }}
-                          >
-                            <Icon name="check" />
-                            Approve membership
-                          </button>
-                        </div>
-                      )}
-                    </aside>
-                  </>,
+                        </aside>
+                      </>
+                    );
+                  })(),
                   document.body,
                 )}
-            </>
+            </div>
           )}
           {tab === 'restrictions' && (
             <RestrictionCases
@@ -2919,58 +4823,173 @@ export default function AdminDashboard(): React.JSX.Element {
           )}
           {tab === 'audit' && (
             <>
-              <div className="toolbar">
-                <label>
-                  Event type
-                  <input
-                    className="form-input"
-                    value={eventType}
-                    placeholder="e.g. MEMBERSHIP_APPROVED"
-                    disabled={pending}
-                    onChange={(event) => {
-                      setEventType(event.target.value.trim().toUpperCase());
-                      setOffset(0);
-                    }}
-                  />
-                </label>
-                <p className="help-text">
-                  {tenant === 'GLOBAL'
-                    ? 'Showing events across all organizations.'
-                    : `Showing events for ${selectedOrg?.name ?? 'the selected organization'}.`}
-                </p>
+              <div className="coordinator-kpi-row">
+                {[
+                  {
+                    name: 'Total Audit Events',
+                    val: view.total.toLocaleString('en-IN'),
+                    icon: 'audit' as IconName,
+                    color: 'var(--admin-link, #2f63e6)',
+                    glow: 'rgba(47, 99, 230, 0.10)',
+                    tone: 'blue',
+                    pill: 'Recorded in ledger',
+                  },
+                  {
+                    name: 'Current Page',
+                    val: view.events.length.toLocaleString('en-IN'),
+                    icon: 'check' as IconName,
+                    color: 'var(--admin-success, #16a34a)',
+                    glow: 'rgba(22, 163, 74, 0.10)',
+                    tone: 'emerald',
+                    pill: view.total > 0 ? `Offset ${offset + 1}` : 'No records',
+                  },
+                  {
+                    name: 'Scope',
+                    val: selectedOrg ? selectedOrg.code : 'GLOBAL',
+                    icon: (selectedOrg ? 'organizations' : 'globe') as IconName,
+                    color: '#7c3aed',
+                    glow: 'rgba(124, 58, 237, 0.10)',
+                    tone: 'purple',
+                    pill: selectedOrg?.name ?? 'All municipalities',
+                  },
+                  {
+                    name: 'Active Filter',
+                    val: eventType ? 1 : 0,
+                    icon: 'search' as IconName,
+                    color: '#d97706',
+                    glow: 'rgba(217, 119, 6, 0.10)',
+                    tone: 'amber',
+                    pill: eventType || 'Showing all event types',
+                  },
+                ].map((kpi) => (
+                  <div
+                    className={`modern-kpi-card kpi-tone-${kpi.tone}`}
+                    key={kpi.name}
+                    style={{ '--kpi-color': kpi.color, '--kpi-glow': kpi.glow } as React.CSSProperties}
+                  >
+                    <div className="kpi-card-header">
+                      <span className="kpi-card-label">{kpi.name}</span>
+                      <div className="kpi-card-icon" aria-hidden="true">
+                        <Icon name={kpi.icon} size={18} />
+                      </div>
+                    </div>
+                    <div className="kpi-card-body">
+                      <strong className="kpi-card-value">{kpi.val}</strong>
+                    </div>
+                    <div className="kpi-card-footer">
+                      <span className="kpi-card-pill">
+                        <span className="kpi-pill-dot" aria-hidden="true" />
+                        {kpi.pill}
+                      </span>
+                    </div>
+                  </div>
+                ))}
               </div>
+
+              <div className="coordinator-filter-toolbar">
+                <div className="filter-left">
+                  <div className="filter-group">
+                    <label className="filter-label" htmlFor="audit-event-filter">Event type</label>
+                    <input
+                      id="audit-event-filter"
+                      className="form-input"
+                      value={eventType}
+                      placeholder="e.g. MEMBERSHIP_APPROVED"
+                      disabled={pending}
+                      style={{ minWidth: '240px' }}
+                      onChange={(event) => {
+                        setEventType(event.target.value.trim().toUpperCase());
+                        setOffset(0);
+                      }}
+                    />
+                  </div>
+                  <div className="audit-filter-chips" role="group" aria-label="Quick event filters">
+                    {[
+                      { label: 'All', value: '' },
+                      { label: 'Membership', value: 'MEMBERSHIP_APPROVED' },
+                      { label: 'Requests', value: 'SERVICE_REQUEST_CREATED' },
+                      { label: 'Organizations', value: 'ORGANIZATION_CREATED' },
+                    ].map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        className="audit-chip"
+                        aria-pressed={eventType === preset.value}
+                        disabled={pending}
+                        onClick={() => {
+                          setEventType(preset.value);
+                          setOffset(0);
+                        }}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="filter-right">
+                  <span className="record-count">
+                    {tenant === 'GLOBAL'
+                      ? `${view.total.toLocaleString('en-IN')} platform events`
+                      : `${view.total.toLocaleString('en-IN')} events in ${selectedOrg?.name ?? 'organization'}`}
+                  </span>
+                </div>
+              </div>
+
               <div className="table-container glass-panel">
-                <table className="custom-table">
+                <table className="custom-table audit-table">
                   <thead>
                     <tr>
-                      <th>Event</th>
-                      <th>Actor</th>
-                      <th>Organization</th>
-                      <th>Time</th>
-                      <th>Details</th>
+                      <th style={{ width: '28%' }}>Event</th>
+                      <th style={{ width: '16%' }}>Actor</th>
+                      <th style={{ width: '22%' }}>Organization</th>
+                      <th style={{ width: '18%' }}>Timestamp</th>
+                      <th style={{ width: '16%' }}>Payload</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {view.events.map((event) => (
-                      <tr key={event.id}>
-                        <td>{label(event.eventType)}</td>
-                        <td className="mono">{event.actorId?.slice(0, 8) ?? 'System'}</td>
-                        <td>
-                          {organizations.find(
-                            (organization) => organization.id === event.organizationId,
-                          )?.name ??
-                            event.organizationId ??
-                            'Platform-wide'}
-                        </td>
-                        <td>{new Date(event.createdAt).toLocaleString()}</td>
-                        <td>
-                          <details>
-                            <summary>Details</summary>
-                            <pre>{JSON.stringify(event.payload, null, 2)}</pre>
-                          </details>
-                        </td>
-                      </tr>
-                    ))}
+                    {view.events.map((event) => {
+                      const icon = activityIcon(event.eventType);
+                      const when = new Date(event.createdAt);
+                      const orgName =
+                        organizations.find((organization) => organization.id === event.organizationId)?.name ??
+                        event.organizationId ??
+                        'Platform-wide';
+                      return (
+                        <tr key={event.id}>
+                          <td>
+                            <div className="audit-event-cell" data-accent={icon}>
+                              <span className="audit-event-icon" aria-hidden="true">
+                                <Icon name={icon} size={16} />
+                              </span>
+                              <span className="audit-event-copy">
+                                <strong>{label(event.eventType)}</strong>
+                                <small className="mono">{event.eventType}</small>
+                              </span>
+                            </div>
+                          </td>
+                          <td>
+                            <span className="audit-actor-chip mono">
+                              {event.actorId ? `#${event.actorId.slice(0, 8)}` : 'System'}
+                            </span>
+                          </td>
+                          <td>
+                            <span className="audit-org-label">{orgName}</span>
+                          </td>
+                          <td>
+                            <div className="audit-time-cell">
+                              <strong>{when.toLocaleDateString('en-IN', { dateStyle: 'medium' })}</strong>
+                              <small>{when.toLocaleTimeString('en-IN', { timeStyle: 'short' })}</small>
+                            </div>
+                          </td>
+                          <td>
+                            <details className="audit-payload">
+                              <summary>Inspect JSON</summary>
+                              <pre>{JSON.stringify(event.payload, null, 2)}</pre>
+                            </details>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
                 {!loading && !error && view.total === 0 && (

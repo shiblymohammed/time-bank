@@ -559,7 +559,7 @@ pre {
 .scope-current-text strong { overflow: hidden; color: var(--admin-ink, #0f172a); font-size: .82rem; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
 .scope-current-text small { overflow: hidden; color: var(--admin-copy, #64748b); font-size: .67rem; line-height: 1.25; text-overflow: ellipsis; white-space: nowrap; }
 .scope-chevron { display: grid; place-items: center; width: 24px; height: 24px; flex: 0 0 24px; border-radius: 6px; color: var(--admin-copy, #64748b); background: transparent; transition: transform .18s ease; }
-.scope-chevron svg { width: 14px; height: 14px; transform: rotate(90deg); }
+.scope-chevron svg { width: 14px; height: 14px; transform: none; }
 .scope-select.is-open .scope-chevron { transform: rotate(180deg); color: var(--admin-link, #0052ff); }
 .scope-options { position: absolute; z-index: 40; top: calc(100% + 7px); left: 0; width: 100%; max-height: min(320px, 60vh); overflow-y: auto; padding: 6px; border: 1px solid var(--admin-line, #e2e8f0); border-radius: 14px; background: var(--admin-panel, #ffffff); box-shadow: 0 10px 25px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.05); animation: scope-options-in .14s ease-out; }
 @keyframes scope-options-in { from { opacity: 0; transform: translateY(-4px) scale(.99); } to { opacity: 1; transform: translateY(0) scale(1); } }
