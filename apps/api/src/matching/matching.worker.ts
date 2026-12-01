@@ -46,20 +46,11 @@ export class MatchingWorker implements OnApplicationBootstrap, OnApplicationShut
       await this.matching.remindLongVisits();
     } catch (error) {
       this.logger.error('Could not check for long visits', error);
-    }
-    try {
-      const due = await this.matching.findRequestsDueForProgression();
-      for (const request of due) {
-        try {
-          await this.matching.evaluateRoundProgression(request.organizationId, request.id);
-        } catch (error) {
-          this.logger.error(`Could not advance request ${request.id}`, error);
-        }
-      }
-    } catch (error) {
-      this.logger.error('Could not load requests due for matching', error);
     } finally {
       this.running = false;
     }
+    // Open-board mode: automatic matching round progression & escalation
+    // (findRequestsDueForProgression / evaluateRoundProgression) is disabled
+    // so open MATCHING_ACTIVE requests stay visible for any volunteer to accept.
   }
 }

@@ -34,6 +34,13 @@ import { RequestsController } from '../requests/requests.controller';
 import { AdminService } from '../admin/admin.service';
 import { OrganizationsController } from '../organizations/organizations.controller';
 import { AdminController } from '../admin/admin.controller';
+import { Organization } from '../organizations/entities/organization.entity';
+import { OrganizationMembership } from '../memberships/entities/organization-membership.entity';
+import { MembershipApproval } from '../memberships/entities/membership-approval.entity';
+import { MembershipDocument } from '../memberships/entities/membership-document.entity';
+import { MembershipRoleGrant } from '../memberships/entities/membership-role-grant.entity';
+import { VolunteerAvailability } from '../matching/entities/volunteer-availability.entity';
+import { Ward } from '../wards/entities/ward.entity';
 
 // Exercise signed production authentication, real route guard metadata and real services.
 // Only persistence and unrelated matching delivery are replaced; no socket or database is needed.
@@ -158,14 +165,57 @@ function fixture() {
   );
   const hierarchy = new RoleHierarchyService();
   const documents = repository();
-  // Approving a volunteer sets up their matching profile through the manager.
-  Object.assign(memberships, { manager: { getRepository: () => repository() } });
+  const approvals = repository();
+  const availability = repository();
+  // Keep the transaction manager connected to the same fixture repositories so the
+  // approval/NOC/role changes are exercised as one unit, like the production transaction.
+  const transactionalRepositories = new Map<Function, any>([
+    [Organization, organizations],
+    [OrganizationMembership, memberships],
+    [MembershipApproval, approvals],
+    [MembershipDocument, documents],
+    [MembershipRoleGrant, grants],
+    [VolunteerAvailability, availability],
+  ]);
+  const manager: any = {
+    getRepository: (entity: Function) => transactionalRepositories.get(entity) ?? repository(),
+    createQueryBuilder: () => ({
+      insert: jest.fn().mockReturnThis(),
+      into: jest.fn().mockReturnThis(),
+      values: jest.fn().mockReturnThis(),
+      orIgnore: jest.fn().mockReturnThis(),
+      execute: jest.fn().mockResolvedValue({}),
+    }),
+  };
+  const transaction = async (action: (manager: any) => Promise<any>) => {
+    const repositories = [organizations, memberships, approvals, documents, grants, availability];
+    const snapshots = repositories.map((repo) => ({
+      repo,
+      rows: [...repo.rows],
+      values: repo.rows.map((row: any) => [row, { ...row }]),
+    }));
+    try {
+      return await action(manager);
+    } catch (error) {
+      for (const { repo, rows, values } of snapshots) {
+        repo.rows.splice(0, repo.rows.length, ...rows);
+        for (const [row, value] of values as any[]) {
+          for (const key of Object.keys(row)) delete row[key];
+          Object.assign(row, value);
+        }
+      }
+      throw error;
+    }
+  };
+  Object.assign(memberships, {
+    manager: { ...manager, transaction },
+  });
   const membershipService = new MembershipsService(
     organizations as any,
     users as any,
     memberships as any,
     grants as any,
-    repository() as any,
+    approvals as any,
     documents as any,
     audit,
     authz,
@@ -197,7 +247,6 @@ function fixture() {
         }),
     },
   });
-  const availability = repository();
   const skillRepo = repository();
   const assignmentRepo = repository();
   const matching = new MatchingService(

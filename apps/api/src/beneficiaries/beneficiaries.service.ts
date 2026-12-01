@@ -9,8 +9,10 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
 import {
   BeneficiaryEligibilityStatus,
+  BeneficiaryEligibilityType,
   CaregiverAuthorizationStatus,
   MembershipStatus,
+  RoleGrantStatus,
   UserRole,
 } from '@ktb/shared-types';
 
@@ -69,13 +71,15 @@ export class BeneficiariesService {
       where: { organizationId: orgId, membershipId: dto.membershipId },
     });
 
+    const defaultReviewDueAt = new Date('9999-12-31T23:59:59.000Z');
+    const eligibilityType = dto.eligibilityType ?? BeneficiaryEligibilityType.ONGOING;
+    const reviewDueAt = dto.reviewDueAt ? new Date(dto.reviewDueAt) : defaultReviewDueAt;
+    const approvedCategories = dto.approvedAssistanceCategories ?? ['*'];
     if (eligibility) {
-      eligibility.eligibilityType = dto.eligibilityType;
+      eligibility.eligibilityType = eligibilityType;
       eligibility.status = BeneficiaryEligibilityStatus.ACTIVE;
-      eligibility.reviewDueAt = new Date(dto.reviewDueAt);
-      if (dto.approvedAssistanceCategories) {
-        eligibility.approvedAssistanceCategories = dto.approvedAssistanceCategories;
-      }
+      eligibility.reviewDueAt = reviewDueAt;
+      eligibility.approvedAssistanceCategories = approvedCategories;
       if (dto.monthlyRequestQuota !== undefined) {
         eligibility.monthlyRequestQuota = dto.monthlyRequestQuota;
       }
@@ -88,10 +92,10 @@ export class BeneficiariesService {
       eligibility = this.eligibilityRepo.create({
         organizationId: orgId,
         membershipId: dto.membershipId,
-        eligibilityType: dto.eligibilityType,
+        eligibilityType,
         status: BeneficiaryEligibilityStatus.ACTIVE,
-        approvedAssistanceCategories: dto.approvedAssistanceCategories ?? ['*'],
-        reviewDueAt: new Date(dto.reviewDueAt),
+        approvedAssistanceCategories: approvedCategories,
+        reviewDueAt,
         approvedByUserId: approverId,
         monthlyRequestQuota: dto.monthlyRequestQuota ?? 8,
         quotaOverrideReason: dto.quotaOverrideReason ?? null,
@@ -122,52 +126,72 @@ export class BeneficiariesService {
     orgId: string,
     membershipId: string,
     actorId: string,
-  ): Promise<BeneficiaryEligibility> {
+  ): Promise<BeneficiaryEligibility | {
+    organizationId: string;
+    membershipId: string;
+    status: BeneficiaryEligibilityStatus;
+    eligibilityType: BeneficiaryEligibilityType;
+    monthlyRequestQuota: number;
+    autoApproved: true;
+  }> {
     await this.assertBeneficiaryAccess(orgId, membershipId, actorId);
     const eligibility = await this.eligibilityRepo.findOne({
       where: { organizationId: orgId, membershipId },
     });
-    if (!eligibility) {
-      throw new NotFoundException(
-        `Beneficiary eligibility not found for membership '${membershipId}'`,
-      );
+    if (eligibility) return eligibility;
+    const membership = await this.membershipRepo.findOne({
+      where: { id: membershipId, organizationId: orgId },
+      relations: ['roleGrants'],
+    });
+    const beneficiaryRole = membership?.roleGrants?.some(
+      (grant) => grant.role === UserRole.BENEFICIARY && grant.status === RoleGrantStatus.ACTIVE,
+    );
+    if (membership?.status === MembershipStatus.APPROVED && beneficiaryRole) {
+      return {
+        organizationId: orgId,
+        membershipId,
+        status: BeneficiaryEligibilityStatus.ACTIVE,
+        eligibilityType: BeneficiaryEligibilityType.ONGOING,
+        monthlyRequestQuota: 8,
+        autoApproved: true,
+      };
     }
-    return eligibility;
+    throw new NotFoundException(
+      `Beneficiary eligibility not found for membership '${membershipId}'`,
+    );
   }
 
   async checkEligibilityAndQuota(
     orgId: string,
     membershipId: string,
-    serviceCategoryId?: string,
+    _serviceCategoryId?: string,
     manager?: EntityManager,
   ): Promise<{ eligible: boolean; remainingQuota: number }> {
+    const membership = await (
+      manager?.withRepository(this.membershipRepo) ?? this.membershipRepo
+    ).findOne({
+      where: { id: membershipId, organizationId: orgId },
+      relations: ['roleGrants'],
+    });
+    const isApprovedBeneficiary =
+      membership?.status === MembershipStatus.APPROVED &&
+      membership.roleGrants?.some(
+        (grant) => grant.role === UserRole.BENEFICIARY && grant.status === RoleGrantStatus.ACTIVE,
+      );
+    if (!isApprovedBeneficiary) {
+      throw new ForbiddenException('An approved beneficiary membership is required to request help');
+    }
+
     const eligibility = await (
       manager?.withRepository(this.eligibilityRepo) ?? this.eligibilityRepo
     ).findOne({
       where: { organizationId: orgId, membershipId },
     });
-
-    if (!eligibility || eligibility.status !== BeneficiaryEligibilityStatus.ACTIVE) {
-      throw new ForbiddenException('Beneficiary eligibility is not active');
-    }
-
-    if (new Date() > new Date(eligibility.reviewDueAt)) {
-      throw new ForbiddenException(
-        'Beneficiary eligibility has expired and requires coordinator review (D#25)',
-      );
-    }
-
-    // Category restriction check (D#24, FR-BEN)
-    if (
-      serviceCategoryId &&
-      eligibility.approvedAssistanceCategories &&
-      !eligibility.approvedAssistanceCategories.includes('*') &&
-      !eligibility.approvedAssistanceCategories.includes(serviceCategoryId)
-    ) {
-      throw new ForbiddenException(
-        `Beneficiary is not approved for service category '${serviceCategoryId}' (D#24)`,
-      );
-    }
+    // Membership approval and its active BENEFICIARY role are the single
+    // eligibility decision. Older eligibility rows may still hold a custom
+    // monthly cap, but their old expiry/category review fields no longer block
+    // a request.
+    const monthlyQuota = eligibility?.monthlyRequestQuota ?? 8;
 
     // Compute requests in current calendar month
     const startOfMonth = new Date();
@@ -184,15 +208,15 @@ export class BeneficiariesService {
       })
       .getCount();
 
-    if (monthCount >= eligibility.monthlyRequestQuota) {
+    if (monthCount >= monthlyQuota) {
       throw new ForbiddenException(
-        `Monthly assistance request quota (${eligibility.monthlyRequestQuota}) reached for this beneficiary (D#26)`,
+        `Monthly assistance request quota (${monthlyQuota}) reached for this beneficiary`,
       );
     }
 
     return {
       eligible: true,
-      remainingQuota: eligibility.monthlyRequestQuota - monthCount,
+      remainingQuota: monthlyQuota - monthCount,
     };
   }
 

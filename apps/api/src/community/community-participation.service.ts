@@ -116,7 +116,7 @@ export class CommunityParticipationService {
   }
 
   async events(org: string, user: string, view: 'upcoming' | 'mine' | 'staff', offset: number) {
-    const actor = await this.community.actor(org, user);
+    const actor = await this.community.actor(org, user, view === 'staff');
     if (view === 'staff') this.community.requireStaff(actor.roles);
     const rows = await this.db.query(
       `SELECT e.id,e.title,e.description,e.venue,e.starts_at,e.ends_at,e.capacity,e.cancelled_at,
@@ -152,7 +152,7 @@ export class CommunityParticipationService {
          AND ($3::text<>'mine' OR EXISTS(SELECT 1 FROM community_event_attendance a WHERE a.event_id=e.id AND a.membership_id=$2))
        ORDER BY CASE WHEN $3::text='upcoming' THEN e.starts_at END,
          CASE WHEN $3::text<>'upcoming' THEN e.starts_at END DESC,e.id LIMIT 21 OFFSET $4`,
-      [org, actor.membershipId, view, offset, user],
+      [org, actor.membershipId === 'super-admin-bypass' ? null : actor.membershipId, view, offset, user],
     );
     const items = rows.slice(0, 20).map((row: Record<string, unknown>) => ({
       ...row,
@@ -167,7 +167,7 @@ export class CommunityParticipationService {
     dto: NewCommunityEvent,
     upload?: { buffer: Buffer },
   ) {
-    const actor = await this.community.actor(org, user);
+    const actor = await this.community.actor(org, user, true);
     this.community.requireStaff(actor.roles);
     // Only staff reach image processing. It re-encodes to JPEG and drops location metadata.
     const photo = upload ? await prepareProfilePhoto(upload.buffer, true) : undefined;
@@ -191,7 +191,7 @@ export class CommunityParticipationService {
     const values = [
       dto.id,
       org,
-      actor.membershipId,
+      actor.membershipId === 'super-admin-bypass' ? null : actor.membershipId,
       title,
       description,
       venue,
@@ -206,23 +206,24 @@ export class CommunityParticipationService {
     return this.db.transaction(async (manager) => {
       const [created] = await manager.query(
         `INSERT INTO community_events(id,organization_id,organizer_id,title,description,venue,starts_at,ends_at,capacity,
-           earns_credits,location_lat,location_lng,checkin_radius_m)
+           earns_credits,location_lat,location_lng,checkin_radius_m,published_by_user_id)
          SELECT $1::uuid,$2::uuid,$3::uuid,$4,$5,$6,$7::timestamptz,$8::timestamptz,$9::integer,$10::boolean,
-           $11::double precision,$12::double precision,$13::integer WHERE $7::timestamptz>now()
+           $11::double precision,$12::double precision,$13::integer,$14::uuid WHERE $7::timestamptz>now()
          ON CONFLICT (id) DO NOTHING RETURNING id`,
-        values,
+        [...values, user],
       );
       if (!created) {
         // A retried publish must carry the same details and the same image (or none).
         const [same] = await manager.query(
-          `SELECT id FROM community_events e WHERE id=$1 AND organization_id=$2 AND organizer_id=$3
+          `SELECT id FROM community_events e WHERE id=$1 AND organization_id=$2
+           AND organizer_id IS NOT DISTINCT FROM $3::uuid AND published_by_user_id=$14::uuid
            AND title=$4 AND description=$5 AND venue=$6 AND starts_at=$7 AND ends_at=$8
            AND capacity IS NOT DISTINCT FROM $9::integer AND earns_credits=$10::boolean
            AND location_lat IS NOT DISTINCT FROM $11::double precision
            AND location_lng IS NOT DISTINCT FROM $12::double precision AND checkin_radius_m=$13::integer
            AND (SELECT p.sha256 FROM community_event_photos p WHERE p.event_id=e.id)
-             IS NOT DISTINCT FROM $14::text`,
-          [...values, photoHash],
+             IS NOT DISTINCT FROM $15::text`,
+          [...values, user, photoHash],
         );
         if (same) return same;
         if (starts.getTime() <= Date.now())
@@ -255,7 +256,7 @@ export class CommunityParticipationService {
 
   /** The event's cover image, for approved members of the event's own community. */
   async eventPhoto(org: string, user: string, id: string): Promise<Buffer> {
-    await this.community.actor(org, user);
+    await this.community.actor(org, user, true);
     const [row] = await this.db.query(
       `SELECT p.jpeg FROM community_event_photos p
        JOIN community_events e ON e.id=p.event_id
@@ -267,7 +268,7 @@ export class CommunityParticipationService {
   }
 
   async cancelEvent(org: string, user: string, id: string, reason: string) {
-    const actor = await this.community.actor(org, user);
+    const actor = await this.community.actor(org, user, true);
     this.community.requireStaff(actor.roles);
     if (!reason.trim()) throw new BadRequestException('Enter a cancellation reason');
     return this.db.transaction(async (manager) => {
@@ -438,7 +439,7 @@ export class CommunityParticipationService {
    * and only while the event can still be checked in to.
    */
   async checkInQr(org: string, user: string, id: string) {
-    const actor = await this.community.actor(org, user);
+    const actor = await this.community.actor(org, user, true);
     this.community.requireStaff(actor.roles);
     const [event] = await this.db.query(
       `SELECT id,title,venue,earns_credits,location_lat,checkin_radius_m,checkin_token,
@@ -463,7 +464,7 @@ export class CommunityParticipationService {
 
   /** Staff see who signed up, who checked in, each person's limit, and what was paid. */
   async eventAttendees(org: string, user: string, id: string) {
-    const actor = await this.community.actor(org, user);
+    const actor = await this.community.actor(org, user, true);
     this.community.requireStaff(actor.roles);
     const [event] = await this.db.query(
       `SELECT id,earns_credits,starts_at,ends_at,ends_at<=now() AS ended,
@@ -529,7 +530,7 @@ export class CommunityParticipationService {
     membershipId: string,
     minutes: number,
   ) {
-    const actor = await this.community.actor(org, user);
+    const actor = await this.community.actor(org, user, true);
     this.community.requireStaff(actor.roles);
     if (membershipId === actor.membershipId)
       throw new ForbiddenException('Another staff member must confirm your own attendance');
@@ -544,7 +545,7 @@ export class CommunityParticipationService {
    * limit, or the given cap when it is lower. Already confirmed people are skipped.
    */
   async confirmAllAttendance(org: string, user: string, id: string, capMinutes?: number) {
-    const actor = await this.community.actor(org, user);
+    const actor = await this.community.actor(org, user, true);
     this.community.requireStaff(actor.roles);
     if (capMinutes !== undefined && (!Number.isInteger(capMinutes) || capMinutes < 1))
       throw new BadRequestException('Enter a whole number of minutes');
@@ -555,9 +556,9 @@ export class CommunityParticipationService {
       const pending = await manager.query(
         `SELECT membership_id,checked_in_at FROM community_event_attendance
          WHERE organization_id=$1 AND event_id=$2 AND checked_in_at IS NOT NULL AND confirmed_at IS NULL
-           AND membership_id<>$3
+           AND membership_id IS DISTINCT FROM $3::uuid
          ORDER BY checked_in_at,membership_id`,
-        [org, id, actor.membershipId],
+        [org, id, actor.membershipId === 'super-admin-bypass' ? null : actor.membershipId],
       );
       const results = [];
       let credits = 0;

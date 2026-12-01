@@ -13,6 +13,7 @@ import {
   OrganizationStatus,
 } from '@ktb/shared-types';
 import { AuditService } from '../audit/audit.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { User } from '../identity/entities/user.entity';
 import { UniversalTimeWallet } from '../identity/entities/universal-time-wallet.entity';
 import { OrganizationMembership } from '../memberships/entities/organization-membership.entity';
@@ -39,6 +40,7 @@ export class DonationsService {
     @InjectRepository(CommunityCreditPool)
     private readonly poolRepo: Repository<CommunityCreditPool>,
     private readonly auditService: AuditService,
+    private readonly notificationsService: NotificationsService,
   ) {}
 
   /**
@@ -236,6 +238,33 @@ export class DonationsService {
         },
         manager,
       );
+
+      if (membership?.userId) {
+        const donorUser = await manager.getRepository(User).findOne({
+          where: { id: donorUserId },
+          select: ['id', 'fullName'],
+        });
+        const senderName = donorUser?.fullName?.trim() || 'A neighbor';
+        const unit = amount === 1 ? 'hour' : 'hours';
+        const noteText = dto.note?.trim() ?? '';
+        await this.notificationsService.enqueue(manager, {
+          userId: membership.userId,
+          type: 'CREDITS_RECEIVED',
+          title: 'You received time credits!',
+          body: noteText
+            ? `${senderName} sent you ${amount} ${unit}: "${noteText}"`
+            : `${senderName} sent you ${amount} ${unit} of time credits.`,
+          data: {
+            organizationId: orgId,
+            donationId: donation.id,
+            amount: String(amount),
+            senderName,
+            ...(noteText ? { note: noteText } : {}),
+          },
+          expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+        });
+      }
+
       return this.summary(donation, donorWallet.balanceCredits, membership, pool, false);
     });
   }

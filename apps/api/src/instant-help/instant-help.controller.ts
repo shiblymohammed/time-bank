@@ -2,6 +2,7 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Header,
   Param,
@@ -20,6 +21,7 @@ import { AuthGuard } from '../auth/guards/auth.guard';
 import { OrganizationAccessGuard } from '../authorization/guards/organization-access.guard';
 import { CurrentUserId } from '../authorization/decorators/current-user.decorator';
 import { prepareProfilePhoto, PROFILE_PHOTO_MAX_BYTES } from '../identity/profile-photo.service';
+import { MAX_VOICE_BYTES } from './instant-help-voice';
 import { InstantHelpService } from './instant-help.service';
 import {
   StartInstantHelpDto,
@@ -69,6 +71,27 @@ export class InstantHelpController {
     });
   }
 
+  @Post(':sessionId/voice')
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { files: 1, fileSize: MAX_VOICE_BYTES, fields: 0 } }),
+  )
+  async uploadVoice(
+    @Param('orgId', ParseUUIDPipe) org: string,
+    @CurrentUserId() user: string,
+    @Param('sessionId', ParseUUIDPipe) id: string,
+    @UploadedFile() file?: { buffer: Buffer },
+  ) {
+    if (!file) throw new BadRequestException('Record a voice note');
+    return this.service.addVoice(org, user, id, file.buffer);
+  }
+  @Delete(':sessionId/voice')
+  removeVoice(
+    @Param('orgId', ParseUUIDPipe) org: string,
+    @CurrentUserId() user: string,
+    @Param('sessionId', ParseUUIDPipe) id: string,
+  ) {
+    return this.service.removeVoice(org, user, id);
+  }
   @Get(':sessionId/voice')
   @Header('Cache-Control', 'private, no-store')
   @Header('X-Content-Type-Options', 'nosniff')
@@ -96,6 +119,14 @@ export class InstantHelpController {
     @Param('sessionId', ParseUUIDPipe) id: string,
   ) {
     return this.service.stop(org, user, id);
+  }
+  @Post(':sessionId/cancel')
+  cancel(
+    @Param('orgId', ParseUUIDPipe) org: string,
+    @CurrentUserId() user: string,
+    @Param('sessionId', ParseUUIDPipe) id: string,
+  ) {
+    return this.service.cancel(org, user, id);
   }
   @Post(':sessionId/finish') finish(
     @Param('orgId', ParseUUIDPipe) org: string,
@@ -133,6 +164,15 @@ export class InstantHelpController {
   ) {
     if (!file) throw new BadRequestException('Choose a photo');
     return this.service.addPhoto(org, user, id, await prepareProfilePhoto(file.buffer, true));
+  }
+  @Delete(':sessionId/photos/:photoId')
+  removePhoto(
+    @Param('orgId', ParseUUIDPipe) org: string,
+    @CurrentUserId() user: string,
+    @Param('sessionId', ParseUUIDPipe) id: string,
+    @Param('photoId', ParseUUIDPipe) photo: string,
+  ) {
+    return this.service.removePhoto(org, user, id, photo);
   }
   @Header('Cache-Control', 'private, no-store')
   @Get(':sessionId/photos/:photoId')

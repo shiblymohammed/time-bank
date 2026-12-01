@@ -143,6 +143,80 @@ export class RequestsService {
     return photo.jpeg;
   }
 
+  private voiceTableReady?: Promise<void>;
+
+  private ensureVoiceNotesTable(): Promise<void> {
+    if (!this.voiceTableReady) {
+      this.voiceTableReady = this.requestRepo.manager
+        .query(`
+          CREATE TABLE IF NOT EXISTS service_request_voice_notes (
+            request_id uuid PRIMARY KEY REFERENCES service_requests(id) ON DELETE CASCADE,
+            audio bytea NOT NULL,
+            mime_type varchar(40) NOT NULL DEFAULT 'audio/wav',
+            duration_seconds integer NOT NULL DEFAULT 0,
+            sha256 varchar(64) NOT NULL,
+            created_at timestamptz NOT NULL DEFAULT now()
+          )
+        `)
+        .then(() => undefined);
+    }
+    return this.voiceTableReady;
+  }
+
+  async uploadVoiceNote(
+    org: string,
+    id: string,
+    user: string,
+    audio?: Buffer,
+    durationSeconds = 0,
+  ): Promise<{ hasVoiceNote: boolean; durationSeconds: number }> {
+    await this.ensureVoiceNotesTable();
+    if (!audio || audio.length < 44) {
+      throw new BadRequestException('A valid audio voice note file is required');
+    }
+    const context = await this.authorizationService.evaluateOrganizationAccess(user, org);
+    await this.getRequestById(org, id, user, context);
+    const secs = Number.isFinite(durationSeconds) && durationSeconds > 0
+      ? Math.min(180, Math.round(durationSeconds))
+      : 0;
+    const digest = createHash('sha256').update(audio).digest('hex');
+    await this.requestRepo.manager.query(
+      `INSERT INTO service_request_voice_notes(request_id, audio, mime_type, duration_seconds, sha256)
+       VALUES ($1, $2, 'audio/wav', $3, $4)
+       ON CONFLICT (request_id) DO UPDATE
+       SET audio = EXCLUDED.audio, duration_seconds = EXCLUDED.duration_seconds, sha256 = EXCLUDED.sha256, created_at = now()`,
+      [id, audio, secs, digest],
+    );
+    return { hasVoiceNote: true, durationSeconds: secs };
+  }
+
+  async requestVoiceNote(
+    org: string,
+    id: string,
+    user: string,
+  ): Promise<{ audio: Buffer; mimeType: string; durationSeconds: number }> {
+    await this.ensureVoiceNotesTable();
+    const context = await this.authorizationService.evaluateOrganizationAccess(user, org);
+    const isApprovedVolunteer =
+      context.membershipStatus === 'APPROVED' && context.roles.includes(UserRole.VOLUNTEER);
+    if (!isApprovedVolunteer) {
+      await this.getRequestById(org, id, user, context);
+    }
+    const [note] = await this.requestRepo.manager.query(
+      `SELECT v.audio, v.mime_type, v.duration_seconds
+       FROM service_request_voice_notes v
+       JOIN service_requests r ON r.id = v.request_id
+       WHERE r.organization_id = $1 AND r.id = $2`,
+      [org, id],
+    );
+    if (!note) throw new NotFoundException('No voice note for this request');
+    return {
+      audio: note.audio,
+      mimeType: note.mime_type || 'audio/wav',
+      durationSeconds: Number(note.duration_seconds ?? 0),
+    };
+  }
+
   // ─── Create Service Request (D#8, D#59, D#60, D#61) ─────────────────────────
   async createRequest(
     orgId: string,
@@ -413,9 +487,33 @@ export class RequestsService {
         [saved.id, photo, createHash('sha256').update(photo).digest('hex')]);
     }
 
-    // 7. Mandatory Immediate Candidate Matching Dispatch (D#60, D#61)
-    // Runs candidate search and sends offers immediately for BOTH immediate and scheduled requests
-    await this.matchingService.findCandidatesAndDispatchOffers(saved, undefined, manager);
+    // 7. Open-board mode: broadcast NEW_OPEN_REQUEST to approved volunteers in the org
+    // (excluding the requester) so anyone can see and accept it immediately.
+    const serviceLabel =
+      catalogItem.customLabelEn?.trim() ||
+      catalogItem.globalService?.nameEn?.trim() ||
+      'Help request';
+    await this.notifications.notifyOrganizationMembers(
+      manager,
+      orgId,
+      {
+        type: 'NEW_OPEN_REQUEST',
+        title:
+          saved.urgency === UrgencyType.IMMEDIATE
+            ? `Urgent help needed: ${serviceLabel}`
+            : `New help request: ${serviceLabel}`,
+        body:
+          saved.locationWardNumber
+            ? `A neighbor in Ward ${saved.locationWardNumber} is looking for ${serviceLabel.toLowerCase()}.`
+            : `A neighbor is looking for ${serviceLabel.toLowerCase()}.`,
+        data: {
+          requestId: saved.id,
+          serviceName: serviceLabel,
+          urgency: saved.urgency,
+        },
+      },
+      { exceptUserIds: [callingUserId], volunteersOnly: true },
+    );
 
     await this.auditService.logEvent(
       {
@@ -451,6 +549,7 @@ export class RequestsService {
       .leftJoinAndSelect('req.serviceCatalog', 'cat')
       .leftJoinAndSelect('cat.globalService', 'gs')
       .leftJoinAndSelect('req.beneficiaryMembership', 'bm')
+      .leftJoinAndSelect('bm.user', 'beneficiary')
       .where('req.organizationId = :orgId', { orgId });
 
     const isCoordOrAdmin =
@@ -546,14 +645,24 @@ export class RequestsService {
           where: { serviceRequestId: In(started.map((r) => r.id)) },
         })
       : [];
+    await this.ensureVoiceNotesTable();
+    const voiceRows: { request_id: string; duration_seconds: number }[] = data.length
+      ? await this.requestRepo.manager.query(
+          'SELECT request_id, duration_seconds FROM service_request_voice_notes WHERE request_id = ANY($1)',
+          [data.map((r) => r.id)],
+        )
+      : [];
+    const voiceById = new Map(voiceRows.map((v) => [v.request_id, Number(v.duration_seconds ?? 0)]));
     return {
-      data: data.map((request) =>
-        toRequestView(
+      data: data.map((request) => ({
+        ...toRequestView(
           request,
           Boolean(isCoordOrAdmin),
           visits.filter((visit) => visit.serviceRequestId === request.id),
         ),
-      ),
+        hasVoiceNote: voiceById.has(request.id),
+        voiceNoteDurationSeconds: voiceById.get(request.id) ?? 0,
+      })),
       total,
     };
   }

@@ -61,12 +61,14 @@ type RequestRow = {
   scheduledStartTime: string;
   creditBacked?: boolean;
   creditUncovered?: number;
+  beneficiaryMembership?: { fullName: string | null; hasPhoto?: boolean };
 };
 type Snapshot = {
   request: RequestRow & {
     serviceName: string;
     beneficiaryMembershipNumber: string;
     beneficiaryName: string | null;
+    beneficiaryHasPhoto?: boolean;
     expectedDurationMinutes: number;
     creditPayerUserId?: string | null;
     creditLimit?: number;
@@ -142,6 +144,22 @@ type Snapshot = {
     createdAt: string;
   }[];
 };
+
+function RequestMember({ name, photoPath }: { name: string | null | undefined; photoPath: string | undefined }) {
+  const [failedPhoto, setFailedPhoto] = useState<string>();
+  const label = name?.trim() || 'Name unavailable';
+  const initials = name?.trim().split(/\s+/).slice(0, 2).map((word) => Array.from(word)[0]).join('').toUpperCase();
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, overflowWrap: 'anywhere' }}>
+      <span className="volunteer-avatar-badge" style={{ flexShrink: 0, overflow: 'hidden' }} aria-hidden="true">
+        {photoPath && failedPhoto !== photoPath
+          ? <img src={photoPath} alt="" width={36} height={36} style={{ width: '100%', height: '100%', objectFit: 'cover' }} onError={() => setFailedPhoto(photoPath)} />
+          : initials || <Icon name="users" size={16} />}
+      </span>
+      <span>{label}</span>
+    </span>
+  );
+}
 type Catalogue = {
   id: string;
   isEnabled: boolean;
@@ -680,6 +698,12 @@ export function CoordinatorRequests({
                     <span className="mono" style={{ fontWeight: 700, fontSize: '0.86rem', color: 'var(--admin-ink, #0f172a)' }}>
                       {row.requestNumber}
                     </span>
+                    <div style={{ marginTop: 5 }}>
+                      <RequestMember
+                        name={row.beneficiaryMembership?.fullName}
+                        photoPath={row.beneficiaryMembership?.hasPhoto ? `/api/backend${base}/requests/${row.id}/member-photo` : undefined}
+                      />
+                    </div>
                     <div style={{ marginTop: 5 }}><span className={`kpi-card-pill kpi-tone-${row.creditBacked ? 'purple' : 'slate'}`}>
                       {row.creditBacked ? 'Time credits' : 'Free assistance'}
                     </span>{Number(row.creditUncovered ?? 0) > 0 && <span className="kpi-card-pill kpi-tone-amber">Extra help to review</span>}</div>
@@ -822,7 +846,12 @@ export function CoordinatorRequests({
               </h4>
               <div className="request-detail-row">
                 <span className="row-label">Name</span>
-                <span className="row-value">{request.beneficiaryName || 'Not specified'}</span>
+                <span className="row-value">
+                  <RequestMember
+                    name={request.beneficiaryName}
+                    photoPath={request.beneficiaryHasPhoto ? `/api/backend${base}/requests/${request.id}/member-photo` : undefined}
+                  />
+                </span>
               </div>
               <div className="request-detail-row">
                 <span className="row-label">Membership No.</span>
@@ -863,14 +892,8 @@ export function CoordinatorRequests({
                 </span>
               </div>
               <div className="request-detail-row">
-                <span className="row-label">Matching Scope</span>
-                <span className="row-value">Tier {request.matchingTier} · {request.matchingRadiusKm} km radius</span>
-              </div>
-              <div className="request-detail-row">
-                <span className="row-label">Required Skills</span>
-                <span className="row-value">
-                  {request.requiredSkills.length ? request.requiredSkills.join(', ') : 'No skills required'}
-                </span>
+                <span className="row-label">Volunteer Access</span>
+                <span className="row-value">Open board · Any approved volunteer can accept</span>
               </div>
             </div>
           </div>
@@ -1013,36 +1036,6 @@ export function CoordinatorRequests({
               >
                 Cancel request
               </button>
-              {progressing && (
-                <>
-                  <button
-                    className="btn btn-secondary"
-                    disabled={pending}
-                    onClick={() =>
-                      postAction(
-                        'Check matching progression',
-                        'progression',
-                        'Evaluate expired offers and the current matching round.',
-                      )
-                    }
-                  >
-                    Check progression
-                  </button>
-                  <button
-                    className="btn btn-secondary"
-                    disabled={pending}
-                    onClick={() =>
-                      postAction(
-                        request.matchingTier >= 3 ? 'Escalate to coordinator' : 'Expand search',
-                        'expand-radius',
-                        'Move to the next matching tier, or escalate when the final tier is reached.',
-                      )
-                    }
-                  >
-                    {request.matchingTier >= 3 ? 'Escalate to coordinator' : 'Expand search'}
-                  </button>
-                </>
-              )}
             </div>
           )}
 

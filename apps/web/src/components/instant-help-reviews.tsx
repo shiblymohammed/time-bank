@@ -109,6 +109,24 @@ export function InstantHelpReviews({
       epoch.current++;
     };
   }, [organizationId, status, onExpired, refresh, dashboardRevision, busy]);
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      if (document.visibilityState !== 'visible' || busy) return;
+      backend<Session[]>(
+        `/organizations/${organizationId}/instant-help/reviews?status=${status}`,
+        'GET',
+      )
+        .then((data) => {
+          if (!mounted.current || loadedStatus.current !== status) return;
+          setRows(data);
+        })
+        .catch(() => {
+          /* Quiet background poll: keep current table state on transient errors. */
+        });
+    }, 5000);
+    return () => window.clearInterval(id);
+  }, [organizationId, status, busy]);
+
   function choose(row: Session) {
     setSelected(row);
     setNotes('');
@@ -176,26 +194,42 @@ export function InstantHelpReviews({
       <div className="section-heading">
         <div>
           <h2>Instant help reviews</h2>
-          <p>Approve to pay the recorded time as credits. Open a session to see its note, photos and location.</p>
+          <p>Approve to pay the recorded time as credits. Open a session to inspect photos, voice note, and location.</p>
         </div>
-        <label>
-          Status{' '}
-          <select value={status} disabled={busy} onChange={(e) => setStatus(e.target.value)}>
-            <option value="PENDING">Awaiting review</option>
-            <option value="NEEDS_INFO">Needs information</option>
-            <option value="RUNNING">Running timers</option>
-            <option value="APPROVED">Approved</option>
-            <option value="REJECTED">Not approved</option>
-          </select>
-        </label>
+        <button
+          className="btn btn-secondary"
+          disabled={busy || loading}
+          onClick={() => setRefresh((value) => value + 1)}
+        >
+          Check for new sessions
+        </button>
       </div>
-      <button
-        className="btn btn-secondary"
-        disabled={busy || loading}
-        onClick={() => setRefresh((value) => value + 1)}
+      <div
+        role="group"
+        aria-label="Filter instant help status"
+        style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}
       >
-        Check for new sessions
-      </button>
+        {(
+          [
+            ['PENDING', 'Awaiting review'],
+            ['NEEDS_INFO', 'Needs info'],
+            ['RUNNING', 'Running timers'],
+            ['APPROVED', 'Approved'],
+            ['REJECTED', 'Not approved'],
+          ] as const
+        ).map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            className={status === value ? 'btn btn-primary' : 'btn btn-secondary'}
+            aria-pressed={status === value}
+            disabled={busy}
+            onClick={() => setStatus(value)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
       {error && (
         <p className="error" role="alert">
           {error}
@@ -227,7 +261,14 @@ export function InstantHelpReviews({
                     {row.volunteerName ?? row.membershipNumber}
                     <small style={{ display: 'block' }}>{row.membershipNumber}</small>
                   </td>
-                  <td>{row.notes ?? row.description}</td>
+                  <td>
+                    {row.notes ?? row.description}
+                    <small style={{ display: 'block', opacity: 0.78, marginTop: 4 }}>
+                      {row.locationLabel}
+                      {row.photos.length > 0 ? ` · ${row.photos.length} photo${row.photos.length === 1 ? '' : 's'}` : ''}
+                      {row.voiceDurationMs != null ? ` · Voice ${Math.ceil(row.voiceDurationMs / 1000)}s` : ''}
+                    </small>
+                  </td>
                   <td>{indiaTime(row.startedAt)}</td>
                   <td>{row.reportedMinutes == null ? 'Running' : `${row.reportedMinutes} min`}</td>
                   <td style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -363,18 +404,42 @@ export function InstantHelpReviews({
               style={{ display: 'grid', gap: 12, marginTop: 20 }}
             >
               {selected.status === 'PENDING' && (
-                <label>
-                  Minutes to approve (change only if needed){' '}
-                  <input
-                    type="number"
-                    min={1}
-                    max={Math.min(selected.reportedMinutes ?? 0, 720)}
-                    step={1}
-                    value={minutes}
-                    disabled={busy}
-                    onChange={(e) => setMinutes(e.target.value)}
-                  />
-                </label>
+                <div style={{ display: 'grid', gap: 8 }}>
+                  <label>
+                    Minutes to approve (change only if needed){' '}
+                    <input
+                      type="number"
+                      min={1}
+                      max={Math.min(selected.reportedMinutes ?? 0, 720)}
+                      step={1}
+                      value={minutes}
+                      disabled={busy}
+                      onChange={(e) => setMinutes(e.target.value)}
+                    />
+                  </label>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {[15, 30, 60, Math.min(selected.reportedMinutes ?? 1, 720)]
+                      .filter(
+                        (preset, idx, arr) =>
+                          preset >= 1 &&
+                          preset <= Math.min(selected.reportedMinutes ?? 0, 720) &&
+                          arr.indexOf(preset) === idx,
+                      )
+                      .map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          className={Number(minutes) === preset ? 'btn btn-primary' : 'btn btn-secondary'}
+                          disabled={busy}
+                          onClick={() => setMinutes(String(preset))}
+                        >
+                          {preset === Math.min(selected.reportedMinutes ?? 1, 720)
+                            ? `Reported (${preset} min)`
+                            : `${preset} min`}
+                        </button>
+                      ))}
+                  </div>
+                </div>
               )}
               <label>
                 Note for the volunteer (optional)

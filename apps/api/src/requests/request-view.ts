@@ -80,6 +80,7 @@ export function toRequestView(
           id: beneficiaryMembership.id,
           membershipNumber: beneficiaryMembership.membershipNumber ?? null,
           fullName: beneficiaryMembership.user?.fullName ?? null,
+          ...(isStaff && { hasPhoto: Boolean(beneficiaryMembership.user?.profilePhotoId) }),
         }
       : undefined,
     assignments: assignments

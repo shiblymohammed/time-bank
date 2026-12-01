@@ -5,6 +5,7 @@ import { AuthService } from './auth.service';
 import { AuthGuard } from './guards/auth.guard';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
+import { HEADERS_METADATA } from '@nestjs/common/constants';
 
 describe('AuthController', () => {
   let controller: AuthController;
@@ -112,5 +113,11 @@ describe('AuthController', () => {
 
     expect(mockAuthService.getMe).toHaveBeenCalledWith('u-1');
     expect(res.id).toBe('u-1');
+  });
+
+  it('marks the authenticated profile response as non-cacheable', () => {
+    expect(Reflect.getMetadata(HEADERS_METADATA, AuthController.prototype.getMe)).toEqual([
+      { name: 'Cache-Control', value: 'private, no-store' },
+    ]);
   });
 });

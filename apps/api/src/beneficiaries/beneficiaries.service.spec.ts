@@ -12,6 +12,8 @@ import {
   CaregiverAuthorizationStatus,
   CaregiverRelationshipType,
   MembershipStatus,
+  RoleGrantStatus,
+  UserRole,
 } from '@ktb/shared-types';
 
 import { BeneficiariesService } from './beneficiaries.service';
@@ -42,6 +44,13 @@ describe('BeneficiariesService', () => {
   const mockMembershipRepo = {
     findOne: jest.fn(),
   };
+
+  const approvedBeneficiary = () => ({
+    id: 'mem-1',
+    organizationId: 'org-1',
+    status: MembershipStatus.APPROVED,
+    roleGrants: [{ role: UserRole.BENEFICIARY, status: RoleGrantStatus.ACTIVE }],
+  });
 
   const mockRequestQueryBuilder = {
     where: jest.fn().mockReturnThis(),
@@ -115,6 +124,25 @@ describe('BeneficiariesService', () => {
       );
     });
 
+    it('sets a request limit without requiring review date or category fields', async () => {
+      mockMembershipRepo.findOne.mockResolvedValue({
+        id: 'mem-1',
+        organizationId: 'org-1',
+        status: MembershipStatus.APPROVED,
+      });
+      mockEligibilityRepo.findOne.mockResolvedValue(null);
+
+      const result = await service.grantEligibility(
+        'org-1',
+        { membershipId: 'mem-1', monthlyRequestQuota: 10 },
+        'user-coord-1',
+      );
+
+      expect(result.monthlyRequestQuota).toBe(10);
+      expect((result as BeneficiaryEligibility).approvedAssistanceCategories).toEqual(['*']);
+      expect((result as BeneficiaryEligibility).reviewDueAt.getUTCFullYear()).toBe(9999);
+    });
+
     it('updates existing beneficiary eligibility and review due date', async () => {
       mockMembershipRepo.findOne.mockResolvedValue({
         id: 'mem-1',
@@ -145,7 +173,7 @@ describe('BeneficiariesService', () => {
       );
 
       expect(result.monthlyRequestQuota).toBe(12);
-      expect(result.quotaOverrideReason).toBe('Special chronic medical need');
+      expect((result as BeneficiaryEligibility).quotaOverrideReason).toBe('Special chronic medical need');
     });
 
     it('throws NotFoundException if membership does not exist', async () => {
@@ -202,83 +230,72 @@ describe('BeneficiariesService', () => {
         NotFoundException,
       );
     });
-  });
 
-  describe('checkEligibilityAndQuota (AT-M3-20, D#24, D#25, D#26)', () => {
-    it('passes when eligibility is active and within quota', async () => {
-      const futureDate = new Date(Date.now() + 100 * 24 * 60 * 60 * 1000);
-      mockEligibilityRepo.findOne.mockResolvedValue({
-        id: 'elig-1',
-        status: BeneficiaryEligibilityStatus.ACTIVE,
-        reviewDueAt: futureDate,
-        monthlyRequestQuota: 8,
-        approvedAssistanceCategories: ['*'],
-      });
-      mockRequestQueryBuilder.getCount.mockResolvedValue(3);
+    it('returns automatic eligibility for an approved beneficiary membership', async () => {
+      mockEligibilityRepo.findOne.mockResolvedValue(null);
+      mockMembershipRepo.findOne.mockResolvedValue(approvedBeneficiary());
 
-      const result = await service.checkEligibilityAndQuota('org-1', 'mem-1');
-      expect(result.eligible).toBe(true);
-      expect(result.remainingQuota).toBe(5);
-    });
-
-    it('rejects when eligibility review date has expired (D#25)', async () => {
-      const pastDate = new Date(Date.now() - 24 * 60 * 60 * 1000);
-      mockEligibilityRepo.findOne.mockResolvedValue({
-        id: 'elig-1',
-        status: BeneficiaryEligibilityStatus.ACTIVE,
-        reviewDueAt: pastDate,
-        monthlyRequestQuota: 8,
-      });
-
-      await expect(service.checkEligibilityAndQuota('org-1', 'mem-1')).rejects.toThrow(
-        ForbiddenException,
+      await expect(service.getEligibility('org-1', 'mem-1', 'staff-1')).resolves.toEqual(
+        expect.objectContaining({
+          status: BeneficiaryEligibilityStatus.ACTIVE,
+          monthlyRequestQuota: 8,
+          autoApproved: true,
+        }),
       );
     });
+  });
 
-    it('rejects when monthly request quota is exceeded (AT-M3-20, D#26)', async () => {
-      const futureDate = new Date(Date.now() + 100 * 24 * 60 * 60 * 1000);
+  describe('checkEligibilityAndQuota', () => {
+    it('allows an approved beneficiary without a second eligibility record', async () => {
+      mockMembershipRepo.findOne.mockResolvedValue(approvedBeneficiary());
+      mockEligibilityRepo.findOne.mockResolvedValue(null);
+      mockRequestQueryBuilder.getCount.mockResolvedValue(3);
+
+      await expect(service.checkEligibilityAndQuota('org-1', 'mem-1')).resolves.toEqual({
+        eligible: true,
+        remainingQuota: 5,
+      });
+    });
+
+    it('does not require a review date or per-category approval', async () => {
+      mockMembershipRepo.findOne.mockResolvedValue(approvedBeneficiary());
       mockEligibilityRepo.findOne.mockResolvedValue({
         id: 'elig-1',
-        status: BeneficiaryEligibilityStatus.ACTIVE,
-        reviewDueAt: futureDate,
+        status: BeneficiaryEligibilityStatus.SUSPENDED,
+        reviewDueAt: new Date('2000-01-01'),
+        monthlyRequestQuota: 8,
+        approvedAssistanceCategories: ['cat-elderly'],
+      });
+      mockRequestQueryBuilder.getCount.mockResolvedValue(2);
+
+      await expect(
+        service.checkEligibilityAndQuota('org-1', 'mem-1', 'cat-unauthorized'),
+      ).resolves.toEqual({ eligible: true, remainingQuota: 6 });
+    });
+
+    it('still enforces an explicitly configured monthly request limit', async () => {
+      mockMembershipRepo.findOne.mockResolvedValue(approvedBeneficiary());
+      mockEligibilityRepo.findOne.mockResolvedValue({
+        id: 'elig-1',
         monthlyRequestQuota: 8,
       });
       mockRequestQueryBuilder.getCount.mockResolvedValue(8);
 
       await expect(service.checkEligibilityAndQuota('org-1', 'mem-1')).rejects.toThrow(
-        ForbiddenException,
+        'Monthly assistance request quota (8) reached',
       );
     });
 
-    it('rejects when service category is not permitted for restricted beneficiary (D#24)', async () => {
-      const futureDate = new Date(Date.now() + 100 * 24 * 60 * 60 * 1000);
-      mockEligibilityRepo.findOne.mockResolvedValue({
-        id: 'elig-1',
-        status: BeneficiaryEligibilityStatus.ACTIVE,
-        reviewDueAt: futureDate,
-        monthlyRequestQuota: 8,
-        approvedAssistanceCategories: ['cat-elderly', 'cat-medical'],
+    it('still requires an approved active beneficiary role', async () => {
+      mockMembershipRepo.findOne.mockResolvedValue({
+        ...approvedBeneficiary(),
+        roleGrants: [{ role: UserRole.VOLUNTEER, status: RoleGrantStatus.ACTIVE }],
       });
+      mockEligibilityRepo.findOne.mockResolvedValue(null);
 
-      await expect(
-        service.checkEligibilityAndQuota('org-1', 'mem-1', 'cat-unauthorized'),
-      ).rejects.toThrow(ForbiddenException);
-    });
-
-    it('allows service category if specifically in approvedAssistanceCategories', async () => {
-      const futureDate = new Date(Date.now() + 100 * 24 * 60 * 60 * 1000);
-      mockEligibilityRepo.findOne.mockResolvedValue({
-        id: 'elig-1',
-        status: BeneficiaryEligibilityStatus.ACTIVE,
-        reviewDueAt: futureDate,
-        monthlyRequestQuota: 8,
-        approvedAssistanceCategories: ['cat-elderly', 'cat-medical'],
-      });
-      mockRequestQueryBuilder.getCount.mockResolvedValue(2);
-
-      const result = await service.checkEligibilityAndQuota('org-1', 'mem-1', 'cat-elderly');
-      expect(result.eligible).toBe(true);
-      expect(result.remainingQuota).toBe(6);
+      await expect(service.checkEligibilityAndQuota('org-1', 'mem-1')).rejects.toThrow(
+        'An approved beneficiary membership is required',
+      );
     });
   });
 

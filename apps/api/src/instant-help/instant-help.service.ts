@@ -214,6 +214,37 @@ export class InstantHelpService {
     return this.finish(org, user, id, {});
   }
 
+  /** Discard an accidentally started timer within the first 2 minutes without bothering coordinators. */
+  async cancel(org: string, user: string, id: string) {
+    return this.db.transaction(async (m) => {
+      const s = await this.own(org, user, id, m, true);
+      if (s.status === 'REJECTED' && s.review_notes === 'Cancelled by volunteer within 2 minutes') {
+        return this.get(m, id);
+      }
+      if (s.status !== 'RUNNING') {
+        throw new ConflictException('Only a running timer can be cancelled');
+      }
+      const [clock] = await m.query('SELECT clock_timestamp() AS now');
+      const end = new Date(clock.now);
+      const elapsedSeconds = Math.max(
+        0,
+        Math.floor((end.getTime() - new Date(s.started_at).getTime()) / 1000),
+      );
+      if (elapsedSeconds > 120) {
+        throw new ConflictException(
+          'Timers running longer than 2 minutes cannot be cancelled. Tap Done to submit for review.',
+        );
+      }
+      const minutes = instantMinutes(new Date(s.started_at), end);
+      await m.query(
+        `UPDATE instant_help_sessions SET status='REJECTED',finished_at=$2,reported_minutes=$3,review_notes='Cancelled by volunteer within 2 minutes',version=version+1 WHERE id=$1`,
+        [id, end, minutes],
+      );
+      await this.event(m, org, user, id, 'INSTANT_HELP_CANCELLED', { elapsedSeconds });
+      return this.get(m, id);
+    });
+  }
+
   /** "Done": stops the clock and sends the session to a coordinator in one step. */
   async finish(org: string, user: string, id: string, dto: FinishInstantHelpDto) {
     const notes = dto.notes || null;
@@ -356,6 +387,44 @@ export class InstantHelpService {
         data: { organizationId: org, instantHelpId: id },
         expiresAt: new Date(Date.now() + 7 * 86400000),
       });
+      return this.get(m, id);
+    });
+  }
+  async addVoice(org: string, user: string, id: string, voice: Buffer) {
+    const durationMs = readInstantHelpVoice(voice);
+    return this.db.transaction(async (m) => {
+      const s = await this.own(org, user, id, m, true);
+      if (!['RUNNING', 'NEEDS_INFO'].includes(s.status))
+        throw new ConflictException('Evidence is locked while a session is under review');
+      await m.query('DELETE FROM instant_help_voice_notes WHERE session_id=$1', [id]);
+      await m.query(
+        'INSERT INTO instant_help_voice_notes(session_id,audio,duration_ms) VALUES($1,$2,$3)',
+        [id, voice, durationMs],
+      );
+      await m.query('UPDATE instant_help_sessions SET version=version+1 WHERE id=$1', [id]);
+      await this.event(m, org, user, id, 'INSTANT_HELP_VOICE_ADDED', { durationMs });
+      return this.get(m, id);
+    });
+  }
+  async removeVoice(org: string, user: string, id: string) {
+    return this.db.transaction(async (m) => {
+      const s = await this.own(org, user, id, m, true);
+      if (!['RUNNING', 'NEEDS_INFO'].includes(s.status))
+        throw new ConflictException('Evidence is locked while a session is under review');
+      await m.query('DELETE FROM instant_help_voice_notes WHERE session_id=$1', [id]);
+      await m.query('UPDATE instant_help_sessions SET version=version+1 WHERE id=$1', [id]);
+      await this.event(m, org, user, id, 'INSTANT_HELP_VOICE_REMOVED', {});
+      return this.get(m, id);
+    });
+  }
+  async removePhoto(org: string, user: string, id: string, photoId: string) {
+    return this.db.transaction(async (m) => {
+      const s = await this.own(org, user, id, m, true);
+      if (!['RUNNING', 'NEEDS_INFO'].includes(s.status))
+        throw new ConflictException('Evidence is locked while a session is under review');
+      await m.query('DELETE FROM instant_help_photos WHERE session_id=$1 AND id=$2', [id, photoId]);
+      await m.query('UPDATE instant_help_sessions SET version=version+1 WHERE id=$1', [id]);
+      await this.event(m, org, user, id, 'INSTANT_HELP_PHOTO_REMOVED', { photoId });
       return this.get(m, id);
     });
   }

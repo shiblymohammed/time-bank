@@ -210,13 +210,9 @@ export class TimeLedgerService {
          COALESCE(wallet.frozen_credits, 0) AS "frozenCredits",
          COALESCE((SELECT SUM(r.credit_remaining) FROM service_requests r WHERE r.credit_payer_user_id=account.id),0) AS "reservedCredits",
          COALESCE(wallet.status, 'ACTIVE') AS status,
-         (COALESCE((
-           SELECT SUM(visit.confirmed_minutes)
-           FROM organization_memberships member
-           JOIN volunteer_assignments visit ON visit.volunteer_membership_id = member.id
-           WHERE member.user_id = $1 AND visit.confirmed_at IS NOT NULL
-             AND visit.status = 'COMPLETED'
-         ), 0) + COALESCE((SELECT SUM(instant.approved_minutes) FROM instant_help_sessions instant
+         visit_stats.visits AS "confirmedVisits",
+         visit_stats.people AS "peopleHelped",
+         (visit_stats.minutes + COALESCE((SELECT SUM(instant.approved_minutes) FROM instant_help_sessions instant
            WHERE instant.user_id=$1 AND instant.status='APPROVED'),0)
          + COALESCE((SELECT SUM(attended.attended_minutes)
            FROM community_event_attendance attended
@@ -237,6 +233,16 @@ export class TimeLedgerService {
          ), 0) AS "creditsDonated"
        FROM users account
        LEFT JOIN universal_time_wallets wallet ON wallet.user_id = account.id
+       CROSS JOIN LATERAL (
+         SELECT COUNT(*) AS visits, COUNT(DISTINCT recipient.user_id) AS people,
+           COALESCE(SUM(visit.confirmed_minutes),0) AS minutes
+         FROM organization_memberships helper
+         JOIN volunteer_assignments visit ON visit.volunteer_membership_id = helper.id
+         LEFT JOIN service_requests request ON request.id = visit.service_request_id
+         LEFT JOIN organization_memberships recipient ON recipient.id = request.beneficiary_membership_id
+         WHERE helper.user_id = account.id AND visit.confirmed_at IS NOT NULL
+           AND visit.status = 'COMPLETED'
+       ) visit_stats
        WHERE account.id = $1`,
       [userId],
     );
@@ -246,6 +252,8 @@ export class TimeLedgerService {
       reservedCredits: Number(summary?.reservedCredits ?? 0),
       status: summary?.status ?? 'ACTIVE',
       minutesGiven: Number(summary?.minutesGiven ?? 0),
+      confirmedVisits: Number(summary?.confirmedVisits ?? 0),
+      peopleHelped: Number(summary?.peopleHelped ?? 0),
       minutesReceived: Number(summary?.minutesReceived ?? 0),
       creditsDonated: Number(summary?.creditsDonated ?? 0),
     };
@@ -309,6 +317,29 @@ export class TimeLedgerService {
           ).map((event: { id: string; title: string }) => [event.id, event.title])
         : [],
     );
+    const donationUserIds = [
+      ...new Set(
+        entries
+          .flatMap((entry) => [
+            entry.donation?.donorUserId,
+            entry.donation?.recipientUserId,
+            entry.donation?.recipientMembership?.userId,
+          ])
+          .filter((id): id is string => !!id),
+      ),
+    ];
+    const userNames = new Map<string, string>(
+      donationUserIds.length
+        ? (
+            await this.walletRepo.manager.query(
+              'SELECT id, full_name AS "fullName" FROM users WHERE id = ANY($1::uuid[])',
+              [donationUserIds],
+            )
+          )
+            .filter((u: { id: string; fullName?: string | null }) => Boolean(u.fullName?.trim()))
+            .map((u: { id: string; fullName: string }) => [u.id, u.fullName.trim()])
+        : [],
+    );
     return {
       balanceCredits: wallet.balanceCredits,
       reservedCredits: Number(reservation?.reserved ?? 0),
@@ -347,25 +378,36 @@ export class TimeLedgerService {
                 null,
             }
           : null,
-        donation: entry.donation ? this.donationView(entry) : null,
+        donation: entry.donation ? this.donationView(entry, userNames) : null,
       })),
     };
   }
 
   /**
-   * The donor sees who received the gift. A recipient sees only the note and
-   * the organization it came through, never the donor's identity.
+   * Returns counterparty details for sent and received time-credit transfers so
+   * both sender and recipient see the other member's name in wallet history.
    */
-  private donationView(entry: TimeCreditLedgerEntry) {
+  private donationView(
+    entry: TimeCreditLedgerEntry,
+    userNames: Map<string, string>,
+  ) {
     const donation = entry.donation!;
     if (entry.txType !== TimeCreditTxType.DONATION_SENT) {
-      return { id: donation.id, note: donation.note ?? null, recipient: null };
+      const donorName = userNames.get(donation.donorUserId) ?? null;
+      return {
+        id: donation.id,
+        note: donation.note ?? null,
+        donor: donorName ? { name: donorName } : null,
+        recipient: null,
+      };
     }
     const pool = donation.recipientPool;
     const member = donation.recipientMembership;
+    const recipientUserId = donation.recipientUserId ?? member?.userId ?? '';
     return {
       id: donation.id,
       note: donation.note ?? null,
+      donor: null,
       recipient: pool
         ? {
             type: 'POOL',
@@ -375,6 +417,7 @@ export class TimeLedgerService {
           }
         : {
             type: 'MEMBER',
+            name: userNames.get(recipientUserId) ?? null,
             membershipNumber: member?.membershipNumber ?? null,
             organizationId: member?.organizationId ?? null,
             organizationName: member?.organization?.name ?? null,

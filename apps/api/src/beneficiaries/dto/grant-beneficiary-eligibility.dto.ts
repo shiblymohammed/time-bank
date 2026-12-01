@@ -18,10 +18,10 @@ export class GrantBeneficiaryEligibilityDto {
   @IsNotEmpty()
   membershipId!: string;
 
-  @ApiProperty({ enum: BeneficiaryEligibilityType, default: BeneficiaryEligibilityType.ONGOING })
+  @ApiPropertyOptional({ enum: BeneficiaryEligibilityType, default: BeneficiaryEligibilityType.ONGOING })
   @IsEnum(BeneficiaryEligibilityType)
-  @IsNotEmpty()
-  eligibilityType!: BeneficiaryEligibilityType;
+  @IsOptional()
+  eligibilityType?: BeneficiaryEligibilityType;
 
   @ApiPropertyOptional({ example: ['*'], default: ['*'] })
   @IsArray()
@@ -29,13 +29,13 @@ export class GrantBeneficiaryEligibilityDto {
   @IsOptional()
   approvedAssistanceCategories?: string[];
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     example: '2027-10-18T00:00:00.000Z',
-    description: 'Mandatory review due date (D#25)',
+    description: 'Optional legacy review date; omitted records do not expire',
   })
   @IsISO8601()
-  @IsNotEmpty()
-  reviewDueAt!: string;
+  @IsOptional()
+  reviewDueAt?: string;
 
   @ApiPropertyOptional({ example: 8, default: 8, description: 'Monthly request quota (D#26)' })
   @IsInt()

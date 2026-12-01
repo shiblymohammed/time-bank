@@ -743,9 +743,9 @@ export class MatchingService {
       return [];
     }
 
-    const requiredSkills: string[] =
-      request.serviceCatalog?.globalService?.requiredSkillCodes ?? [];
-    const requiresSkills = request.serviceCatalog?.globalService?.requiresSkills ?? false;
+    // Open-board mode: skill matching is disabled so any approved volunteer is eligible.
+    const requiredSkills: string[] = [];
+    const requiresSkills = false;
 
     // Determine current matching tier and radius
     const currentTier = request.matchingTier ?? 1;
@@ -1291,6 +1291,142 @@ export class MatchingService {
     return outcome.assignment;
   }
 
+  /** A volunteer may claim an open community-board place without a generated offer. */
+  async acceptOpenRequest(
+    orgId: string,
+    requestId: string,
+    volunteerMembershipId: string,
+    dto: AcceptVolunteerOfferDto,
+    ipAddress?: string,
+  ): Promise<VolunteerAssignment> {
+    const outcome = await this.dataSource.transaction('READ COMMITTED', async (manager) => {
+      const volunteer = await this.lockVolunteer(manager, orgId, volunteerMembershipId);
+      const request = await manager
+        .createQueryBuilder(ServiceRequest, 'req')
+        .setLock('pessimistic_write')
+        .where('req.id = :requestId AND req.organizationId = :orgId', { requestId, orgId })
+        .getOne();
+      if (!request) throw new NotFoundException('Request unavailable');
+      if (
+        new Date(request.scheduledStartTime).getTime() + request.expectedDurationMinutes * 60_000 <=
+        Date.now()
+      ) throw new ConflictException('This request has already ended');
+
+      if (
+        ![
+          ServiceRequestStatus.MATCHING_ACTIVE,
+          ServiceRequestStatus.PARTIALLY_ACCEPTED,
+          ServiceRequestStatus.FULLY_MATCHED,
+          ServiceRequestStatus.ESCALATED_TO_COORDINATOR,
+        ].includes(request.status)
+      ) throw new ConflictException('This request is no longer open');
+      this.assertBookable(request, true);
+
+      const beneficiary = await manager.findOne(OrganizationMembership, {
+        where: { id: request.beneficiaryMembershipId, organizationId: orgId },
+      });
+      if (!beneficiary) throw new NotFoundException('Request unavailable');
+      if (beneficiary.userId === volunteer.userId) {
+        throw new ForbiddenException('You cannot volunteer for your own request');
+      }
+      const [caregiver] = await manager.query(
+        `SELECT 1 FROM caregiver_authorizations
+         WHERE caregiver_membership_id=$1 AND beneficiary_membership_id=$2 AND status='APPROVED' LIMIT 1`,
+        [volunteerMembershipId, request.beneficiaryMembershipId],
+      );
+      if (caregiver) throw new ForbiddenException('Caregivers cannot volunteer for their own beneficiary');
+      const [blocked] = await manager.query(
+        `SELECT 1 FROM community_member_blocks
+         WHERE organization_id=$1 AND ((blocker_id=$2 AND blocked_id=$3) OR (blocker_id=$3 AND blocked_id=$2)) LIMIT 1`,
+        [orgId, volunteerMembershipId, request.beneficiaryMembershipId],
+      );
+      if (blocked) throw new NotFoundException('Request unavailable');
+      const [catalogue] = await manager.query(
+        `SELECT requires_coordinator_dispatch FROM organization_service_catalog
+         WHERE id=$1 AND organization_id=$2`,
+        [request.serviceCatalogId, orgId],
+      );
+      if (catalogue?.requires_coordinator_dispatch) {
+        throw new ConflictException('This service must be scheduled by a coordinator');
+      }
+
+      let assignment = await manager.findOne(VolunteerAssignment, {
+        where: {
+          organizationId: orgId,
+          serviceRequestId: request.id,
+          volunteerMembershipId,
+          status: In([VolunteerAssignmentStatus.OFFERED, ...BOOKED_STATUSES]),
+        },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (assignment && BOOKED_STATUSES.includes(assignment.status)) return { assignment };
+
+      const acceptedCount = await manager.count(VolunteerAssignment, {
+        where: { serviceRequestId: request.id, status: In(BOOKED_STATUSES) },
+      });
+      if (acceptedCount >= request.preferredVolunteers) {
+        throw new ConflictException('All places on this request have been taken');
+      }
+      await this.assertNoScheduleConflict(manager, volunteer.userId, request, assignment?.id);
+
+      const now = new Date();
+      if (!assignment) {
+        const [slot] = await manager.query(
+          `SELECT COALESCE(MAX(slot_number),0)::int+1 AS next_slot
+           FROM volunteer_assignments WHERE service_request_id=$1`,
+          [request.id],
+        );
+        assignment = manager.create(VolunteerAssignment, {
+          organizationId: orgId,
+          serviceRequestId: request.id,
+          volunteerMembershipId,
+          slotNumber: slot.next_slot,
+          status: VolunteerAssignmentStatus.ACCEPTED,
+          offeredAt: now,
+          offerExpiresAt: this.matchingConfig.getOfferExpiresAt(request.urgency, request.scheduledStartTime),
+          acceptedAt: now,
+          rescheduleId: request.latestRescheduleId ?? null,
+          idempotencyKey: dto.clientOperationId ?? null,
+        });
+      } else {
+        if ((assignment.rescheduleId ?? null) !== (request.latestRescheduleId ?? null)) {
+          throw new ConflictException('The request time changed. Refresh before accepting it.');
+        }
+        assignment.status = VolunteerAssignmentStatus.ACCEPTED;
+        assignment.acceptedAt = now;
+        assignment.idempotencyKey = dto.clientOperationId ?? assignment.idempotencyKey ?? null;
+      }
+      const saved = await manager.save(VolunteerAssignment, assignment);
+      await this.settleAfterBooking(manager, request, saved, acceptedCount + 1);
+      await this.notifications.notifyRequestOwners(manager, request, {
+        organizationId: orgId,
+        requestId: request.id,
+        type: 'VOLUNTEER_ACCEPTED',
+        title: 'A volunteer is coming',
+        body: 'A volunteer accepted your request. Open the app for details.',
+      });
+      await this.auditService.logEvent(
+        {
+          eventType: 'VOLUNTEER_OPEN_REQUEST_ACCEPTED',
+          actorId: volunteer.userId,
+          targetId: saved.id,
+          targetType: 'volunteer_assignments',
+          organizationId: orgId,
+          payload: {
+            serviceRequestId: request.id,
+            volunteerMembershipId,
+            slotNumber: saved.slotNumber,
+            clientOperationId: dto.clientOperationId ?? null,
+          },
+          ipAddress: ipAddress ?? null,
+        },
+        manager,
+      );
+      return { assignment: saved };
+    });
+    return outcome.assignment;
+  }
+
   // ─── Decline Offer ──────────────────────────────────────────────────────────
   async declineOffer(
     orgId: string,
@@ -1630,12 +1766,8 @@ export class MatchingService {
     ) {
       throw new ConflictException(`This request cannot be started (status: ${request.status})`);
     }
-    const start = new Date(request.scheduledStartTime).getTime();
-    if (at.getTime() < start - START_EARLY_MINUTES * 60_000) {
-      throw new ConflictException(
-        `The service can be started from ${START_EARLY_MINUTES} minutes before its scheduled time`,
-      );
-    }
+    // Open-board flexible start: accepted volunteers can start helping anytime
+    // once they coordinate with the neighbor (no 60-minute early-start wait).
 
     // FR-TEAM-04: a team starts once its safe minimum is on site. After that, each late
     // arrival simply starts their own timer.
@@ -2497,13 +2629,12 @@ export class MatchingService {
           beneficiaryNotes: request.beneficiaryNotes,
           beneficiaryMembershipNumber: request.beneficiaryMembership?.membershipNumber ?? null,
           beneficiaryName: request.beneficiaryMembership?.user?.fullName ?? null,
+          beneficiaryHasPhoto: Boolean(request.beneficiaryMembership?.user?.profilePhotoId),
           serviceName:
             request.serviceCatalog?.customLabelEn ??
             request.serviceCatalog?.globalService?.nameEn ??
             'Service',
-          requiredSkills: request.serviceCatalog?.globalService?.requiresSkills
-            ? request.serviceCatalog.globalService.requiredSkillCodes
-            : [],
+          requiredSkills: [],
           requiresCoordinatorDispatch: request.serviceCatalog?.requiresCoordinatorDispatch ?? false,
           requiresReconfirmation: Boolean(request.latestRescheduleId),
           latestRescheduleId: request.latestRescheduleId ?? null,
@@ -2590,9 +2721,8 @@ export class MatchingService {
       throw new BadRequestException(
         'An enabled service catalogue with current policies is required for dispatch',
       );
-    return catalogue.globalService.requiresSkills
-      ? (catalogue.globalService.requiredSkillCodes ?? [])
-      : [];
+    // Open-board mode: no required verified skills are enforced for dispatch or acceptance.
+    return [];
   }
 
   private async assertRequiredSkills(

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type ReactNode, type FormEvent } from 'react';
-import { BeneficiaryEligibilityType, CaregiverRelationshipType } from '@ktb/shared-types';
+import { CaregiverRelationshipType } from '@ktb/shared-types';
 import { api as request, gatewayFetch as api, ApiError, allMemberships } from '../lib/api';
 import { Icon } from './icons';
 
@@ -36,6 +36,7 @@ interface Member {
   id: string;
   membershipNumber?: string;
   status: string;
+  roleGrants?: { role: string; status: string }[];
   user?: { phoneE164: string; fullName?: string | null };
 }
 interface Caregiver {
@@ -165,7 +166,7 @@ const iso = (data: FormData, key: string) => new Date(str(data, key)).toISOStrin
 export function ServiceOperations({ organizationId, bookings, isGlobal, onError, dashboardRevision }: Props) {
   const [section, setSection] = useState(organizationId ? 'bookings' : 'catalogue');
   const [beneficiaryTask, setBeneficiaryTask] = useState<
-    'lookup' | 'eligibility' | 'caregivers'
+    'lookup' | 'limits' | 'caregivers'
   >('lookup');
   const [categories, setCategories] = useState<Category[]>([]);
   const [services, setServices] = useState<Service[]>([]);
@@ -185,9 +186,11 @@ export function ServiceOperations({ organizationId, bookings, isGlobal, onError,
   } | null>(null);
   const [recordDetails, setRecordDetails] = useState<Record<string, unknown> | null>(null);
 
-  const [eligibility, setEligibility] = useState<{ status: string; reviewDueAt: string } | null>(
-    null,
-  );
+  const [eligibility, setEligibility] = useState<{
+    status: string;
+    monthlyRequestQuota: number;
+    autoApproved?: boolean;
+  } | null>(null);
   const [caregivers, setCaregivers] = useState<Caregiver[]>([]);
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -198,7 +201,7 @@ export function ServiceOperations({ organizationId, bookings, isGlobal, onError,
   const base = `/api/organizations/${organizationId}`;
   const sectionDescriptions: Record<string, string> = {
     catalogue: 'Manage shared service definitions and review community proposals.',
-    beneficiaries: 'Review service eligibility and caregiver authorizations for members.',
+    beneficiaries: 'Beneficiary request access follows approved membership. Manage request limits and caregiver access here.',
     zones: 'Set up operational zones and manage volunteer coverage and skills.',
     profile: 'View the staff account and organization access used for this session.',
   };
@@ -292,6 +295,17 @@ export function ServiceOperations({ organizationId, bookings, isGlobal, onError,
         .join(' · ')}
     </option>
   ));
+  const beneficiaryOptions = members
+    .filter((member) =>
+      member.roleGrants?.some(({ role, status }) => role === 'BENEFICIARY' && status === 'ACTIVE'),
+    )
+    .map((member) => (
+      <option key={member.id} value={member.id}>
+        {[member.user?.fullName, member.user?.phoneE164 ?? member.membershipNumber ?? member.id]
+          .filter(Boolean)
+          .join(' · ')}
+      </option>
+    ));
   const serviceOptions = services
     .filter((s) => s.isActive)
     .map((service) => (
@@ -305,7 +319,7 @@ export function ServiceOperations({ organizationId, bookings, isGlobal, onError,
       setCaregivers([]);
       setBeneficiary('');
       const [result, authorizations] = await Promise.all([
-        api<{ status: string; reviewDueAt: string } | null>(
+        api<{ status: string; monthlyRequestQuota: number; autoApproved?: boolean } | null>(
           `${base}/beneficiaries/${membershipId}/eligibility`,
         ).catch((cause) => {
           if (cause instanceof ApiError && cause.status === 404) return null;
@@ -316,7 +330,11 @@ export function ServiceOperations({ organizationId, bookings, isGlobal, onError,
       setBeneficiary(membershipId);
       setEligibility(result);
       setCaregivers(authorizations);
-      setNotice(result ? '' : 'No eligibility record found.');
+      setNotice(
+        result
+          ? 'Request access follows the approved Beneficiary membership; no separate approval or expiry is required.'
+          : 'This member needs an approved Beneficiary role before requesting help.',
+      );
     });
 
   const TABS = [
@@ -829,7 +847,7 @@ export function ServiceOperations({ organizationId, bookings, isGlobal, onError,
             <div className="beneficiary-task-switch" role="group" aria-label="Beneficiary tasks">
               {([
                 ['lookup', 'Find a member'],
-                ['eligibility', 'Eligibility'],
+                ['limits', 'Request limits'],
                 ['caregivers', 'Caregiver access'],
               ] as const).map(([task, label]) => (
                 <button
@@ -853,8 +871,8 @@ export function ServiceOperations({ organizationId, bookings, isGlobal, onError,
                 submit="View member details"
                 onSubmit={(data) => viewBeneficiary(str(data, 'membershipId'))}
               >
-                <Select name="membershipId" label="Select Member">
-                  {memberOptions}
+                <Select name="membershipId" label="Select Beneficiary">
+                  {beneficiaryOptions}
                 </Select>
               </ActionForm>
             </div>
@@ -864,18 +882,18 @@ export function ServiceOperations({ organizationId, bookings, isGlobal, onError,
                 <div className="ops-card-header">
                   <h3 className="ops-card-title">
                     <Icon name="check" />
-                    <span>Eligibility Status</span>
+                    <span>Help request access</span>
                   </h3>
                   <span className="status-badge status-active">{eligibility.status}</span>
                 </div>
                 <p style={{ margin: 0, color: 'var(--admin-copy, #334155)', fontSize: '0.85rem' }}>
-                  Review Due Date: <strong>{new Date(eligibility.reviewDueAt).toLocaleDateString()}</strong>
+                    Access follows the approved Beneficiary membership. No second eligibility approval, expiry date, or service-category restriction is required.
                 </p>
               </div>
             )}
             {beneficiary && !eligibility && (
               <div className="ops-card ops-beneficiary-card ops-beneficiary-empty">
-                No eligibility record is currently set for this member.
+                The member needs an approved Beneficiary role before they can request help.
               </div>
             )}
 
@@ -927,37 +945,26 @@ export function ServiceOperations({ organizationId, bookings, isGlobal, onError,
               </>
             )}
 
-            {beneficiaryTask === 'eligibility' && (
+            {beneficiaryTask === 'limits' && (
               <div className="ops-card ops-beneficiary-card">
               <ActionForm
-                title="Grant or Renew Eligibility"
+                title="Set Monthly Request Limit"
                 className="ops-form-beneficiary-eligibility"
-                submit="Save Eligibility"
+                submit="Save Request Limit"
                 onSubmit={(data) =>
                   save(`${base}/beneficiaries/eligibility`, {
                     membershipId: str(data, 'membershipId'),
-                    eligibilityType: str(data, 'eligibilityType'),
-                    reviewDueAt: iso(data, 'reviewDueAt'),
                     monthlyRequestQuota: number(data, 'quota'),
-                    approvedAssistanceCategories: list(data, 'categories'),
                   })
                 }
               >
-                <Select name="membershipId" label="Member">
-                  {memberOptions}
+                <Select name="membershipId" label="Beneficiary">
+                  {beneficiaryOptions}
                 </Select>
-                <Select name="eligibilityType" label="Eligibility Type">
-                  {Object.values(BeneficiaryEligibilityType).map((t) => (
-                    <option key={t}>{t}</option>
-                  ))}
-                </Select>
-                <Field name="reviewDueAt" label="Review Due Date & Time" type="datetime-local" />
                 <Field name="quota" label="Monthly Request Quota" type="number" min={1} value={8} />
-                <Field
-                  name="categories"
-                  label="Approved Categories (* for all, or comma-separated IDs)"
-                  value="*"
-                />
+                <p className="ops-help-text">
+                  Approved beneficiaries can request any enabled service without a separate eligibility review or expiry date.
+                </p>
               </ActionForm>
               </div>
             )}

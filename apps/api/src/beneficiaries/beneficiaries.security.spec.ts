@@ -132,7 +132,9 @@ describe('Milestone 3 Phase B Security & Boundary Invariants', () => {
             membershipId: 'caller-mem',
           }),
         } as unknown as AuthorizationService,
-        {} as any,
+        {
+          mySummary: jest.fn().mockResolvedValue({ balanceCredits: 0, status: 'ACTIVE' }),
+        } as any,
         { notifyRequestOwners: jest.fn(), notifyMemberships: jest.fn() } as any,
         { awardVerifiedService: jest.fn() } as never,
       );

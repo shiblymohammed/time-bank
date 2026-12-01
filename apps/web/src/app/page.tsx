@@ -2578,13 +2578,16 @@ export default function AdminDashboard(): React.JSX.Element {
                                     detail.membership.applicationDetails.volunteer.usualTimes,
                                   )}
                                 </dd>
-                                <dt>Claimed skills</dt>
-                                <dd>
-                                  {listed(
-                                    detail.membership.applicationDetails.volunteer.skillCodes,
-                                  )}
-                                  <div className="help-text">Verify each skill after approval.</div>
-                                </dd>
+                                {detail.membership.applicationDetails.volunteer.skillCodes?.length ? (
+                                  <>
+                                    <dt>Notes / interests</dt>
+                                    <dd>
+                                      {listed(
+                                        detail.membership.applicationDetails.volunteer.skillCodes,
+                                      )}
+                                    </dd>
+                                  </>
+                                ) : null}
                               </>
                             )}
                             {detail.membership.rejectionReason && (

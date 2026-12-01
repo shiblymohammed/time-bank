@@ -42,17 +42,114 @@ export class NotificationsService {
     private readonly sender: PushSender,
   ) {}
 
-  /** Returns only this user's recent notification messages for the web and mobile inboxes. */
+  private readColReady?: Promise<void>;
+
+  private ensureReadColumn(): Promise<void> {
+    if (!this.readColReady) {
+      this.readColReady = this.dataSource
+        .query('ALTER TABLE notification_outbox ADD COLUMN IF NOT EXISTS read_at timestamptz')
+        .then(() => undefined);
+    }
+    return this.readColReady;
+  }
+
+  /** Returns only this user's recent notification messages + unread count for the inbox. */
   async inbox(userId: string) {
+    await this.ensureReadColumn();
     const items = await this.dataSource.query(
-      `SELECT id,type,title,body,data,created_at AS "createdAt",sent_at AS "sentAt"
+      `SELECT id, type, title, body, data,
+              created_at AS "createdAt",
+              sent_at AS "sentAt",
+              read_at AS "readAt",
+              (read_at IS NOT NULL) AS "isRead"
        FROM notification_outbox
-       WHERE user_id=$1 AND created_at >= NOW() - INTERVAL '30 days'
-       ORDER BY created_at DESC,id DESC
-       LIMIT 50`,
+       WHERE user_id = $1 AND created_at >= NOW() - INTERVAL '30 days'
+       ORDER BY created_at DESC, id DESC
+       LIMIT 60`,
       [userId],
     );
-    return { items };
+    const unreadCount = items.reduce(
+      (acc: number, row: { isRead?: boolean }) => acc + (row.isRead ? 0 : 1),
+      0,
+    );
+    return { items, unreadCount };
+  }
+
+  async markRead(userId: string, notificationId: string) {
+    await this.ensureReadColumn();
+    await this.dataSource.query(
+      `UPDATE notification_outbox
+       SET read_at = COALESCE(read_at, NOW())
+       WHERE id = $1 AND user_id = $2`,
+      [notificationId, userId],
+    );
+    const [row]: { count: string }[] = await this.dataSource.query(
+      `SELECT COUNT(*)::text AS count
+       FROM notification_outbox
+       WHERE user_id = $1 AND read_at IS NULL AND created_at >= NOW() - INTERVAL '30 days'`,
+      [userId],
+    );
+    return { ok: true, unreadCount: Number(row?.count ?? 0) };
+  }
+
+  async markAllRead(userId: string) {
+    await this.ensureReadColumn();
+    await this.dataSource.query(
+      `UPDATE notification_outbox
+       SET read_at = NOW()
+       WHERE user_id = $1 AND read_at IS NULL`,
+      [userId],
+    );
+    return { ok: true, unreadCount: 0 };
+  }
+
+  /** Broadcasts an organization-wide notification to approved members (or volunteers only). */
+  async notifyOrganizationMembers(
+    manager: EntityManager,
+    organizationId: string,
+    notice: {
+      type: string;
+      title: string;
+      body: string;
+      data?: Record<string, string>;
+    },
+    options: { exceptUserIds?: string[]; volunteersOnly?: boolean } = {},
+  ): Promise<void> {
+    const rows: { user_id: string }[] = options.volunteersOnly
+      ? await manager.query(
+          `SELECT DISTINCT m.user_id
+           FROM organization_memberships m
+           JOIN membership_role_grants g ON g.membership_id = m.id
+           WHERE m.organization_id = $1
+             AND m.status = 'APPROVED'
+             AND g.role = 'VOLUNTEER'
+             AND g.status = 'ACTIVE'`,
+          [organizationId],
+        )
+      : await manager.query(
+          `SELECT DISTINCT user_id
+           FROM organization_memberships
+           WHERE organization_id = $1 AND status = 'APPROVED'`,
+          [organizationId],
+        );
+    const excluded = new Set((options.exceptUserIds ?? []).filter(Boolean));
+    const recipients = rows
+      .map((r) => r.user_id)
+      .filter((id) => id && !excluded.has(id));
+    const expiresAt = new Date(Date.now() + BOOKING_NOTICE_LIFETIME_MS);
+    for (const userId of recipients) {
+      await this.enqueue(manager, {
+        userId,
+        type: notice.type,
+        title: notice.title,
+        body: notice.body,
+        data: {
+          organizationId,
+          ...(notice.data ?? {}),
+        },
+        expiresAt,
+      });
+    }
   }
 
   /** Joins the caller's transaction, so the message exists only if the event commits. */

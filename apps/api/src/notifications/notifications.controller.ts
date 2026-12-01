@@ -5,6 +5,9 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Post,
   Put,
   Req,
   UseGuards,
@@ -23,9 +26,26 @@ export class NotificationsController {
   constructor(private readonly notifications: NotificationsService) {}
 
   @Get('inbox')
-  @ApiOperation({ summary: 'List recent notifications for the signed-in user' })
+  @ApiOperation({ summary: 'List recent notifications and unread count for the signed-in user' })
   async inbox(@CurrentUserId() userId: string) {
     return this.notifications.inbox(userId);
+  }
+
+  @Post('read-all')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Mark all notifications as read for the signed-in user' })
+  async markAllRead(@CurrentUserId() userId: string) {
+    return this.notifications.markAllRead(userId);
+  }
+
+  @Post(':id/read')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Mark a single notification as read' })
+  async markRead(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUserId() userId: string,
+  ) {
+    return this.notifications.markRead(userId, id);
   }
 
   @Put('devices')

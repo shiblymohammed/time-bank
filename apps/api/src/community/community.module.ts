@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { NotificationsModule } from '../notifications/notifications.module';
 import { TimeLedgerModule } from '../time-ledger/time-ledger.module';
 import { CommunityController } from './community.controller';
 import { CommunityImpactController } from './community-impact.controller';
@@ -10,7 +11,7 @@ import { CommunityVisibilityController } from './community-visibility.controller
 import { CommunityVisibilityService } from './community-visibility.service';
 
 @Module({
-  imports: [TimeLedgerModule],
+  imports: [TimeLedgerModule, NotificationsModule],
   controllers: [
     CommunityController,
     CommunityImpactController,

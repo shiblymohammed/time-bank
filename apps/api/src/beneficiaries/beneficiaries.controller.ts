@@ -33,8 +33,8 @@ export class BeneficiariesController {
   @Post('beneficiaries/eligibility')
   @UseGuards(AuthGuard, OrganizationAccessGuard, RolesGuard)
   @Roles(UserRole.COORDINATOR, UserRole.MUNICIPALITY_ADMIN, UserRole.SUPER_ADMIN)
-  @ApiOperation({ summary: 'Grant or renew beneficiary eligibility (D#24, D#25)' })
-  @ApiResponse({ status: 200, description: 'Beneficiary eligibility saved' })
+  @ApiOperation({ summary: 'Set an optional monthly request limit for an approved beneficiary' })
+  @ApiResponse({ status: 200, description: 'Beneficiary request limit saved' })
   async grantEligibility(
     @Param('id', ParseUUIDPipe) organizationId: string,
     @Body() dto: GrantBeneficiaryEligibilityDto,

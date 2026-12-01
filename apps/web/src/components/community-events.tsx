@@ -170,6 +170,26 @@ function EventAttendance({ path, onChanged }: { path: string; onChanged: () => v
     return () => controller.abort();
   }, [path, revision]);
 
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      if (document.visibilityState !== 'visible' || saving) return;
+      void backend<Roster>(`${path}/attendees`, 'GET')
+        .then((value) => {
+          setRoster(value);
+          setMinutes((current) => {
+            const next = { ...current };
+            for (const person of value.items)
+              if (person.limitMinutes > 0) next[person.membershipId] ??= String(person.limitMinutes);
+            return next;
+          });
+        })
+        .catch(() => {
+          /* Quiet background poll: keep current roster on transient errors. */
+        });
+    }, 5000);
+    return () => window.clearInterval(id);
+  }, [path, saving]);
+
   async function confirm(person: Attendee) {
     if (saving) return;
     const value = Number(minutes[person.membershipId]);

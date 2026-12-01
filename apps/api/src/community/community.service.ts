@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto';
 import { UserRole } from '@ktb/shared-types';
 import { AuditService } from '../audit/audit.service';
 import { AuthorizationService } from '../authorization/authorization.service';
+import { NotificationsService } from '../notifications/notifications.service';
 
 export const COMMUNITY_POST_TYPES = ['ANNOUNCEMENT', 'OPPORTUNITY', 'STORY', 'RECOGNITION'] as const;
 export type CommunityPostType = (typeof COMMUNITY_POST_TYPES)[number];
@@ -39,9 +40,11 @@ export class CommunityService {
     private readonly db: DataSource,
     private readonly authz: AuthorizationService,
     private readonly audit: AuditService,
+    private readonly notifications: NotificationsService,
   ) {}
-  async actor(org: string, user: string) {
+  async actor(org: string, user: string, allowSuperAdmin = false) {
     const access = await this.authz.evaluateOrganizationAccess(user, org);
+    if (allowSuperAdmin && access.isSuperAdmin) return access;
     if (
       !access.membershipId ||
       access.membershipId === 'super-admin-bypass' ||
@@ -167,7 +170,7 @@ export class CommunityService {
     const staff = a.roles.some((r: UserRole) =>
       [UserRole.COORDINATOR, UserRole.MUNICIPALITY_ADMIN, UserRole.SUPER_ADMIN].includes(r),
     );
-    const status = staff && dto.postType === 'ANNOUNCEMENT' ? 'PUBLISHED' : 'PENDING_REVIEW';
+    const status = 'PUBLISHED';
     if (
       !staff &&
       !a.roles.some((role) => [UserRole.VOLUNTEER, UserRole.BENEFICIARY].includes(role))
@@ -217,6 +220,24 @@ export class CommunityService {
           post.id,
           photo,
         ]);
+      const preview = body.length > 90 ? `${body.slice(0, 87)}...` : body;
+      await this.notifications.notifyOrganizationMembers(
+        manager,
+        org,
+        {
+          type:
+            dto.postType === 'ANNOUNCEMENT'
+              ? 'COMMUNITY_ANNOUNCEMENT'
+              : 'COMMUNITY_POST_PUBLISHED',
+          title:
+            dto.postType === 'ANNOUNCEMENT'
+              ? 'New community announcement'
+              : 'New update in Community',
+          body: preview,
+          data: { postId: post.id, postType: dto.postType },
+        },
+        { exceptUserIds: [user] },
+      );
       await this.audit.logEvent(
         {
           eventType: 'COMMUNITY_POST_CREATED',

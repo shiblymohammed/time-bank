@@ -29,9 +29,29 @@ export function checkOrigin(request: NextRequest) {
   // Next can normalize the internal URL to localhost; retain the incoming Host.
   const destination = new URL(request.url);
   destination.host = request.headers.get('host') ?? destination.host;
-  const expected = process.env['DASHBOARD_ORIGIN'] ?? destination.origin;
-  if (request.headers.get('origin') !== expected)
-    throw new GatewayError('Request origin is not allowed', 403);
+  const incoming = request.headers.get('origin');
+  const configured = process.env['DASHBOARD_ORIGIN'];
+  const production = process.env['NODE_ENV'] === 'production';
+  const expected = configured ?? destination.origin;
+  if (incoming === expected || (!production && incoming === destination.origin)) return;
+
+  // A local browser may use localhost while Next is reached through 127.0.0.1 (or vice versa).
+  // Accept only loopback aliases on the same scheme and port, and only outside production.
+  if (!production && incoming) {
+    try {
+      const source = new URL(incoming);
+      const loopback = new Set(['localhost', '127.0.0.1', '[::1]']);
+      if (
+        loopback.has(source.hostname) &&
+        loopback.has(destination.hostname) &&
+        source.protocol === destination.protocol &&
+        source.port === destination.port
+      ) return;
+    } catch {
+      // Treat malformed Origin headers as disallowed below.
+    }
+  }
+  throw new GatewayError('Request origin is not allowed', 403);
 }
 
 /**

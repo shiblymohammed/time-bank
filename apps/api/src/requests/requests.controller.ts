@@ -124,6 +124,48 @@ export class RequestsController {
     return response.send(bytes);
   }
 
+  @Post(':requestId/voice-note')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: 3 * 1024 * 1024, files: 1, fields: 4 },
+    }),
+  )
+  @UseGuards(AuthGuard, OrganizationAccessGuard)
+  @ApiOperation({ summary: 'Upload an audio voice instruction for a service request' })
+  async uploadVoiceNote(
+    @Param('id', ParseUUIDPipe) org: string,
+    @Param('requestId', ParseUUIDPipe) id: string,
+    @CurrentUserId() user: string,
+    @Body('durationSeconds') durationSeconds?: string,
+    @UploadedFile() audio?: { buffer: Buffer; mimetype?: string },
+  ) {
+    return this.requestsService.uploadVoiceNote(
+      org,
+      id,
+      user,
+      audio?.buffer,
+      Number(durationSeconds ?? 0),
+    );
+  }
+
+  @Get(':requestId/voice-note')
+  @UseGuards(AuthGuard, OrganizationAccessGuard)
+  @ApiOperation({ summary: 'Stream the audio voice instruction for a service request' })
+  async requestVoiceNote(
+    @Param('id', ParseUUIDPipe) org: string,
+    @Param('requestId', ParseUUIDPipe) id: string,
+    @CurrentUserId() user: string,
+    @Res() response: Response,
+  ) {
+    const note = await this.requestsService.requestVoiceNote(org, id, user);
+    response.set({
+      'Cache-Control': 'private, no-store',
+      'Content-Type': note.mimeType,
+      'X-Content-Type-Options': 'nosniff',
+    });
+    return response.send(note.audio);
+  }
+
   @Get(':requestId')
   @UseGuards(AuthGuard, OrganizationAccessGuard)
   @ApiOperation({ summary: 'Get service request details and assignment status' })

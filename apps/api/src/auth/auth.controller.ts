@@ -119,6 +119,7 @@ export class AuthController {
 
   @Get('me')
   @UseGuards(AuthGuard)
+  @Header('Cache-Control', 'private, no-store')
   @ApiBearerAuth('JWT-auth')
   @ApiOperation({
     summary: 'Get current user profile, wallet balance, and memberships',
