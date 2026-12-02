@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { backend } from '@/lib/api';
+import { Icon } from '@/components/icons';
 
 const reasons: Record<string, string> = {
   INAPPROPRIATE: 'Inappropriate content',
@@ -28,11 +29,13 @@ export function CommunityReportQueue({
   revision,
   announcementRevision,
   onPostRemoved,
+  onCountChange,
 }: {
   organizationId: string;
   revision: number;
   announcementRevision: number;
   onPostRemoved: () => void;
+  onCountChange?: (count: number) => void;
 }) {
   const path = `/organizations/${organizationId}/community/reports`;
   const [queue, setQueue] = useState<Queue | null>(null);
@@ -49,14 +52,17 @@ export function CommunityReportQueue({
     setProblem('');
     void backend<Queue>(path, 'GET', undefined, controller.signal)
       .then((result) => {
-        if (!controller.signal.aborted) setQueue(result);
+        if (!controller.signal.aborted) {
+          setQueue(result);
+          onCountChange?.(result.items.length);
+        }
       })
       .catch((error: unknown) => {
         if (!controller.signal.aborted)
           setProblem(error instanceof Error ? error.message : 'Could not load reports.');
       });
     return () => controller.abort();
-  }, [path, revision, announcementRevision, refresh]);
+  }, [path, revision, announcementRevision, refresh, onCountChange]);
 
   async function decide() {
     if (!selection || !note.trim() || busy) return;
@@ -89,123 +95,173 @@ export function CommunityReportQueue({
     setNotice('');
   }
 
+  const count = queue?.items.length ?? 0;
+
   return (
     <section
-      className="glass-panel stack community-queue-card"
+      className="na-card cu-section-card"
       aria-busy={busy || (!queue && !problem)}
     >
-      <div className="community-card-heading">
-        <div>
-          <span className="community-section-kicker">MEMBER REPORTS</span>
-          <h2>Reported posts</h2>
-          <p>Review posts members have flagged for staff attention.</p>
+      <header className="cu-card-head">
+        <div className="cu-head-left">
+          <span className="cu-head-icon is-rose" aria-hidden="true">
+            <Icon name="safety" size={18} />
+          </span>
+          <div>
+            <h3>Reported Posts</h3>
+            <p>Inspect community posts flagged by members for privacy or content concerns.</p>
+          </div>
         </div>
-        <button
-          type="button"
-          className="btn btn-secondary"
-          disabled={busy || (!queue && !problem)}
-          onClick={() => {
-            setSelection(null);
-            setRefresh((value) => value + 1);
-          }}
-        >
-          Refresh reports
-        </button>
-      </div>
-      {notice && (
-        <p className="success-message" role="status">
-          {notice}
-        </p>
-      )}
-      {problem && (
-        <p className="error-message" role="alert">
-          {problem}
-        </p>
-      )}
-      {!queue && !problem && <p role="status">Loading reports…</p>}
-      {queue?.items.length === 0 && <p>No open reports.</p>}
-      {queue?.hasMore && (
-        <p className="help-text">
-          Showing the oldest 100 reports. More will appear as these are resolved.
-        </p>
-      )}
-      {queue?.items.map((report) => (
-        <article key={report.id} className="stack community-moderation-item">
-          <h3>{reasons[report.reason] ?? 'Reported content'}</h3>
-          <p className="help-text">
-            <time dateTime={report.created_at}>{new Date(report.created_at).toLocaleString()}</time>
-            {report.post_status !== 'PUBLISHED' && ' · Post is no longer visible'}
-          </p>
-          {report.details && (
-            <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{report.details}</p>
-          )}
-          <blockquote className="community-reported-content">{report.post_body}</blockquote>
-          {selection?.report.id === report.id ? (
-            <form
-              className="stack"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void decide();
-              }}
-            >
-              <label htmlFor="report-decision-note">Reason for this decision</label>
-              <textarea
-                id="report-decision-note"
-                className="form-input"
-                required
-                maxLength={500}
-                rows={3}
-                value={note}
-                onChange={(event) => setNote(event.target.value)}
-                disabled={busy}
-              />
-              {selection.decision === 'REMOVE_POST' && (
-                <p className="help-text">
-                  This removes the post from the member feed and closes all its open reports.
-                </p>
-              )}
-              <div className="action-row">
-                <button
-                  type="submit"
-                  className={
-                    selection.decision === 'REMOVE_POST' ? 'btn btn-danger' : 'btn btn-primary'
-                  }
-                  disabled={busy || !note.trim()}
-                >
-                  {selection.decision === 'REMOVE_POST' ? 'Confirm removal' : 'Confirm dismissal'}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  disabled={busy}
-                  onClick={() => setSelection(null)}
-                >
-                  Cancel
-                </button>
-              </div>
-            </form>
-          ) : (
-            <div className="action-row">
-              <button
-                className="btn btn-secondary"
-                disabled={busy}
-                onClick={() => start(report, 'DISMISS')}
-              >
-                Dismiss report
-              </button>
-              {report.post_status === 'PUBLISHED' && (
-                <button
-                  className="btn btn-secondary"
-                  disabled={busy}
-                  onClick={() => start(report, 'REMOVE_POST')}
-                >
-                  Remove post
-                </button>
-              )}
+        <div className="cu-head-right">
+          <span className={`sc-status-pill ${count > 0 ? 'is-inactive' : 'is-active'}`}>
+            <i aria-hidden="true" /> {count > 0 ? `${count} open` : '0 open'}
+          </span>
+          <button
+            type="button"
+            className="sc-icon-action"
+            title="Refresh reports"
+            aria-label="Refresh reports"
+            disabled={busy || (!queue && !problem)}
+            onClick={() => {
+              setSelection(null);
+              setRefresh((value) => value + 1);
+            }}
+          >
+            <Icon name="refresh" size={15} />
+          </button>
+        </div>
+      </header>
+
+      <div className="cu-card-body">
+        {notice && (
+          <div className="ih-banner is-success" role="status">
+            <Icon name="check" size={16} />
+            <span>{notice}</span>
+          </div>
+        )}
+        {problem && (
+          <div className="ih-banner is-error" role="alert">
+            <Icon name="complaints" size={16} />
+            <span>{problem}</span>
+          </div>
+        )}
+        {!queue && !problem && <p className="help-text" role="status">Loading reports…</p>}
+
+        {queue?.items.length === 0 && (
+          <div className="cu-empty-inline">
+            <span className="cu-empty-badge is-emerald" aria-hidden="true">
+              <Icon name="check" size={18} />
+            </span>
+            <div>
+              <strong>No flagged community posts</strong>
+              <p>If members report an announcement or post, it will appear here for staff action.</p>
             </div>
-          )}
-        </article>
-      ))}
+          </div>
+        )}
+
+        {queue?.hasMore && (
+          <p className="help-text">
+            Showing the oldest 100 reports. More will appear as these are resolved.
+          </p>
+        )}
+
+        {queue && queue.items.length > 0 && (
+          <div className="cu-mod-list">
+            {queue.items.map((report) => (
+              <article key={report.id} className="cu-mod-card">
+                <div className="cu-mod-top">
+                  <span className="sc-spec-chip is-warn">
+                    {reasons[report.reason] ?? 'Reported content'}
+                  </span>
+                  <small className="cu-report-time">
+                    <time dateTime={report.created_at}>
+                      {new Date(report.created_at).toLocaleString('en-IN', {
+                        dateStyle: 'medium',
+                        timeStyle: 'short',
+                      })}
+                    </time>
+                    {report.post_status !== 'PUBLISHED' && ' · Already hidden'}
+                  </small>
+                </div>
+
+                {report.details && <p className="cu-post-copy">{report.details}</p>}
+
+                <blockquote className="cu-quoted-post">{report.post_body}</blockquote>
+
+                {selection?.report.id === report.id ? (
+                  <form
+                    className="cu-decision-box"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void decide();
+                    }}
+                  >
+                    <div className="cu-field-stack">
+                      <label htmlFor={`report-note-${report.id}`}>Reason for this decision</label>
+                      <textarea
+                        id={`report-note-${report.id}`}
+                        className="form-input"
+                        required
+                        maxLength={500}
+                        rows={3}
+                        placeholder="Record a brief moderation note…"
+                        value={note}
+                        onChange={(event) => setNote(event.target.value)}
+                        disabled={busy}
+                      />
+                    </div>
+                    {selection.decision === 'REMOVE_POST' && (
+                      <p className="help-text">
+                        Removes the post from the member feed and closes all open reports on it.
+                      </p>
+                    )}
+                    <div className="cu-action-row">
+                      <button
+                        type="submit"
+                        className={`btn btn-sm ${selection.decision === 'REMOVE_POST' ? 'btn-danger' : 'btn-primary'}`}
+                        disabled={busy || !note.trim()}
+                      >
+                        {selection.decision === 'REMOVE_POST'
+                          ? 'Confirm removal'
+                          : 'Confirm dismissal'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={busy}
+                        onClick={() => setSelection(null)}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <div className="cu-action-row">
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={busy}
+                      onClick={() => start(report, 'DISMISS')}
+                    >
+                      Dismiss report
+                    </button>
+                    {report.post_status === 'PUBLISHED' && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm sc-deactivate-btn"
+                        disabled={busy}
+                        onClick={() => start(report, 'REMOVE_POST')}
+                      >
+                        Remove post
+                      </button>
+                    )}
+                  </div>
+                )}
+              </article>
+            ))}
+          </div>
+        )}
+      </div>
     </section>
   );
 }

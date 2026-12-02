@@ -33,6 +33,9 @@ const paths = {
   plus: 'M12 5v14M5 12h14',
   chevronLeft: 'M15 18l-6-6 6-6',
   chevronRight: 'M9 18l6-6-6-6',
+  chevronDown: 'M6 9l6 6 6-6',
+  panelLeftClose: 'M4 5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1zM9 4v16M15 9l-3 3 3 3',
+  panelLeftOpen: 'M4 5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1zM9 4v16M15 9l3 3-3 3',
   bell: 'M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0',
   crown: 'M2 4l3 12h14l3-12-6 7-4-7-4 7-6-7z',
   calendar: 'M19 4H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zM16 2v4M8 2v4M3 10h18',
@@ -41,6 +44,10 @@ const paths = {
   moon: 'M20.9 13.3A9 9 0 0 1 10.7 3.1 9 9 0 1 0 20.9 13.3z',
   sun: 'M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0z',
   arrowRight: 'M5 12h14M12 5l7 7-7 7',
+  moreHorizontal: 'M5 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0M11 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0M17 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0',
+  sliders: 'M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4',
+  palette: 'M12 2a10 10 0 0 0 0 20 2.5 2.5 0 0 0 2.5-2.5c0-.6-.2-1.2-.6-1.7-.4-.4-.6-1-.6-1.6a2.5 2.5 0 0 1 2.5-2.5H17a5 5 0 0 0 5-5c0-4.4-4.5-8-10-8zM7.5 10.5h.01M10.5 7.5h.01M14.5 7.5h.01M17.5 10.5h.01',
+  mapPin: 'M12 21s-7-5.6-7-11a7 7 0 1 1 14 0c0 5.4-7 11-7 11zM12 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
 } as const;
 
 export type IconName = keyof typeof paths;
@@ -114,46 +121,40 @@ export function AshokaChakra({
   );
 }
 
-/** Indian Time Bank official emblem with crisp 24-spoke Ashoka Chakra */
-export function BrandMark({ size = 40 }: { size?: number | string }) {
+/** Kottakkal Time Bank official logo from the Flutter app branding assets. */
+export function BrandMark({
+  size = 30,
+  variant = 'mark',
+}: {
+  size?: number;
+  variant?: 'full' | 'mark';
+}) {
+  if (variant === 'full') {
+    return (
+      <span className="brand-logo-wrap">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src="/branding/kottakkal-logo-horizontal.png"
+          alt="Kottakkal Time Bank"
+          className="brand-logo-full"
+          style={{ height: size, width: 'auto' }}
+        />
+      </span>
+    );
+  }
+  const markWidth = Math.round(size * (252 / 222));
   return (
-    <div className="brandmark-composite" style={{ position: 'relative', width: size, height: size }}>
-      <svg
-        viewBox="0 0 100 100"
-        width={size}
-        height={size}
-        aria-hidden="true"
-        style={{ display: 'block' }}
-      >
-        <defs>
-          <radialGradient id="chakraBackglow" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="rgba(0, 82, 255, 0.25)" />
-            <stop offset="100%" stopColor="rgba(0, 82, 255, 0)" />
-          </radialGradient>
-        </defs>
-
-        {/* Soft radial glow */}
-        <circle cx="50" cy="50" r="48" fill="url(#chakraBackglow)" />
-
-        {/* Outer rim */}
-        <circle cx="50" cy="50" r="45" fill="none" stroke="#0052FF" strokeWidth="2.8" />
-        <circle cx="50" cy="50" r="41" fill="none" stroke="#0052FF" strokeWidth="0.9" opacity="0.6" />
-
-        {/* Hub */}
-        <circle cx="50" cy="50" r="8" fill="none" stroke="#0052FF" strokeWidth="2.2" />
-        <circle cx="50" cy="50" r="3.5" fill="#0052FF" />
-
-        {/* 24 Spokes */}
-        {Array.from({ length: 24 }).map((_, i) => (
-          <g key={i} transform={`rotate(${i * 15} 50 50)`}>
-            <polygon
-              points="49.1,50 49.4,14 50,10 50.6,14 50.9,50"
-              fill="#0052FF"
-            />
-            <circle cx="50" cy="7.2" r="1.5" fill="#0052FF" />
-          </g>
-        ))}
-      </svg>
-    </div>
+    <span
+      className="brand-logo-wrap brand-logo-mark-wrap"
+      style={{ width: markWidth, height: size }}
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src="/branding/kottakkal-logo-horizontal.png"
+        alt="Kottakkal Time Bank"
+        className="brand-logo-mark"
+        style={{ height: size, width: Math.round(size * (1024 / 222)) }}
+      />
+    </span>
   );
 }

@@ -44,8 +44,16 @@ interface Caregiver {
   caregiverMembershipId: string;
   status: string;
 }
+interface OrgOption {
+  id: string;
+  code: string;
+  name: string;
+  district: string;
+}
 interface Props {
   organizationId: string | null;
+  organizations?: OrgOption[];
+  onSelectOrganization?: (orgId: string) => void;
   bookings: ReactNode;
   /** Central catalogue writes are Super Admin only; hide them from local staff. */
   isGlobal: boolean;
@@ -163,7 +171,15 @@ const list = (data: FormData, key: string) =>
     .filter(Boolean);
 const iso = (data: FormData, key: string) => new Date(str(data, key)).toISOString();
 
-export function ServiceOperations({ organizationId, bookings, isGlobal, onError, dashboardRevision }: Props) {
+export function ServiceOperations({
+  organizationId,
+  organizations = [],
+  onSelectOrganization,
+  bookings,
+  isGlobal,
+  onError,
+  dashboardRevision,
+}: Props) {
   const [section, setSection] = useState(organizationId ? 'bookings' : 'catalogue');
   const [beneficiaryTask, setBeneficiaryTask] = useState<
     'lookup' | 'limits' | 'caregivers'
@@ -387,6 +403,109 @@ export function ServiceOperations({ organizationId, bookings, isGlobal, onError,
 
   return (
     <section className="ops" aria-busy={loading || busy}>
+      {/* Summary KPI Row */}
+      <div className="coordinator-kpi-row" style={{ marginBottom: '18px' }}>
+        <button
+          type="button"
+          className="modern-kpi-card kpi-tone-blue org-kpi-btn"
+          style={{ '--kpi-color': '#2f63e6', '--kpi-glow': 'rgba(47, 99, 230, 0.10)' } as React.CSSProperties}
+          onClick={() => setSection('catalogue')}
+        >
+          <div className="kpi-card-header">
+            <span className="kpi-card-label">Service Categories</span>
+            <div className="kpi-card-icon" aria-hidden="true">
+              <Icon name="catalogue" size={18} />
+            </div>
+          </div>
+          <div className="kpi-card-body">
+            <strong className="kpi-card-value">
+              {categories.length ? categories.length.toLocaleString('en-IN') : '—'}
+            </strong>
+          </div>
+          <div className="kpi-card-footer">
+            <span className="kpi-card-pill">
+              <span className="kpi-pill-dot" aria-hidden="true" />
+              Active taxonomy groups
+            </span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          className="modern-kpi-card kpi-tone-emerald org-kpi-btn"
+          style={{ '--kpi-color': '#16a34a', '--kpi-glow': 'rgba(22, 163, 74, 0.10)' } as React.CSSProperties}
+          onClick={() => setSection('catalogue')}
+        >
+          <div className="kpi-card-header">
+            <span className="kpi-card-label">Canonical Services</span>
+            <div className="kpi-card-icon" aria-hidden="true">
+              <Icon name="operations" size={18} />
+            </div>
+          </div>
+          <div className="kpi-card-body">
+            <strong className="kpi-card-value">
+              {services.length ? services.length.toLocaleString('en-IN') : '—'}
+            </strong>
+          </div>
+          <div className="kpi-card-footer">
+            <span className="kpi-card-pill">
+              <span className="kpi-pill-dot" aria-hidden="true" />
+              Shared service definitions
+            </span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          className="modern-kpi-card kpi-tone-purple org-kpi-btn"
+          style={{ '--kpi-color': '#7c3aed', '--kpi-glow': 'rgba(124, 58, 237, 0.10)' } as React.CSSProperties}
+          onClick={() => setSection('zones')}
+        >
+          <div className="kpi-card-header">
+            <span className="kpi-card-label">Operational Zones</span>
+            <div className="kpi-card-icon" aria-hidden="true">
+              <Icon name="mapPin" size={18} />
+            </div>
+          </div>
+          <div className="kpi-card-body">
+            <strong className="kpi-card-value">
+              {organizationId ? zones.length.toLocaleString('en-IN') : '—'}
+            </strong>
+          </div>
+          <div className="kpi-card-footer">
+            <span className="kpi-card-pill">
+              <span className="kpi-pill-dot" aria-hidden="true" />
+              {organizationId ? 'Configured ward zones' : 'Select chapter to view'}
+            </span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          className="modern-kpi-card kpi-tone-amber org-kpi-btn"
+          style={{ '--kpi-color': '#d97706', '--kpi-glow': 'rgba(217, 119, 6, 0.10)' } as React.CSSProperties}
+          onClick={() => setSection('beneficiaries')}
+        >
+          <div className="kpi-card-header">
+            <span className="kpi-card-label">Approved Members</span>
+            <div className="kpi-card-icon" aria-hidden="true">
+              <Icon name="memberships" size={18} />
+            </div>
+          </div>
+          <div className="kpi-card-body">
+            <strong className="kpi-card-value">
+              {organizationId && members.length ? members.length.toLocaleString('en-IN') : '—'}
+            </strong>
+          </div>
+          <div className="kpi-card-footer">
+            <span className="kpi-card-pill">
+              <span className="kpi-pill-dot" aria-hidden="true" />
+              Eligibility &amp; caregiver roster
+            </span>
+          </div>
+        </button>
+      </div>
+
       {navigation}
       {/* SECTION HEADING */}
       <div className="ops-section-heading">
@@ -404,14 +523,16 @@ export function ServiceOperations({ organizationId, bookings, isGlobal, onError,
       </div>
 
       {error && (
-        <p role="alert" className="error-message">
-          {error}
-        </p>
+        <div className="ih-banner is-error" role="alert">
+          <Icon name="complaints" size={16} />
+          <span>{error}</span>
+        </div>
       )}
       {notice && (
-        <p role="status" className="success-message">
-          {notice}
-        </p>
+        <div className="ih-banner is-success" role="status">
+          <Icon name="check" size={16} />
+          <span>{notice}</span>
+        </div>
       )}
       {loading && (
         <p role="status" className="loading-line">
@@ -420,9 +541,44 @@ export function ServiceOperations({ organizationId, bookings, isGlobal, onError,
       )}
 
       {!organizationId && section !== 'catalogue' && section !== 'profile' && (
-        <div className="empty-state">
-          Please select an organization in the top bar to manage {section}.
-        </div>
+        <section className="na-org-picker-card" aria-labelledby="ops-picker-title" style={{ marginBottom: '18px' }}>
+          <div className="na-picker-head">
+            <span className="na-picker-icon" aria-hidden="true">
+              <Icon name="operations" size={20} />
+            </span>
+            <div>
+              <h2 id="ops-picker-title">Select a municipality to manage {section}</h2>
+              <p>Choose an organization below to configure zones, volunteer skills, or beneficiary eligibility.</p>
+            </div>
+          </div>
+          {organizations.length > 0 && onSelectOrganization ? (
+            <div className="na-picker-grid">
+              {organizations.map((org) => (
+                <button
+                  key={org.id}
+                  type="button"
+                  className="na-picker-item"
+                  onClick={() => onSelectOrganization(org.id)}
+                >
+                  <span className="na-picker-mark" aria-hidden="true">
+                    <Icon name="organizations" size={18} />
+                  </span>
+                  <span className="na-picker-copy">
+                    <strong>{org.name}</strong>
+                    <small>
+                      {org.district} · {org.code}
+                    </small>
+                  </span>
+                  <span className="na-picker-cta">
+                    Select <Icon name="arrowRight" size={14} />
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <p className="help-text">Please select an organization in the top bar to manage {section}.</p>
+          )}
+        </section>
       )}
 
       {/* RECORD DETAILS MODAL / DRAWER */}

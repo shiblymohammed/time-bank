@@ -41,8 +41,8 @@ export function AdminThemeButton({ theme, onChange }: { theme: Theme; onChange: 
   const next = theme === 'dark' ? 'light' : 'dark';
   const label = `Switch to ${next} mode`;
   return (
-    <button type="button" className="admin-control admin-icon-control admin-theme-control" title={label} aria-label={label} onClick={() => onChange(next)}>
-      <Icon name={next === 'dark' ? 'moon' : 'sun'} />
+    <button type="button" className="topbar-icon-button admin-theme-control" title={label} aria-label={label} onClick={() => onChange(next)}>
+      <Icon name={next === 'dark' ? 'moon' : 'sun'} size={18} />
     </button>
   );
 }
@@ -100,7 +100,7 @@ export function AdminPageSearch<T extends string>({
           type="search"
           ref={input}
           aria-label="Find a dashboard page"
-          placeholder="Search (Ctrl+/)"
+          placeholder="Search..."
           aria-keyshortcuts="Control+/ Meta+/"
           disabled={disabled}
           value={query}
@@ -181,6 +181,7 @@ export function AdminProfileDropdown({
         onClick={() => setOpen((current) => !current)}
       >
         <Icon name="user" size={18} />
+        <span className="admin-profile-status" aria-hidden="true" />
       </button>
       <div className="admin-profile-dropdown" id={dropdownId} hidden={!open}>
         <div className="admin-profile-identity">
