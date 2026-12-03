@@ -7,7 +7,6 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
-  IsUUID,
   Length,
   Matches,
   Min,
@@ -18,11 +17,18 @@ export class CreateGlobalServiceDefinitionDto {
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(100)
-  @IsUUID('all', { each: true })
+  @IsString({ each: true })
+  @Matches(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, {
+    each: true,
+    message: 'each value in $property must be a UUID',
+  })
   publishOrganizationIds?: string[];
 
   @ApiProperty({ description: 'UUID of parent ServiceCategory' })
-  @IsUUID('all')
+  @IsString()
+  @Matches(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, {
+    message: '$property must be a UUID',
+  })
   @IsNotEmpty()
   categoryId!: string;
 

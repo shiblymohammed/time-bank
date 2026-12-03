@@ -5,14 +5,17 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
-  IsUUID,
   Length,
+  Matches,
   Min,
 } from 'class-validator';
 
 export class CreateOrgProposalDto {
   @ApiProperty({ description: 'Category UUID for proposal' })
-  @IsUUID('all')
+  @IsString()
+  @Matches(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, {
+    message: '$property must be a UUID',
+  })
   @IsNotEmpty()
   categoryId!: string;
 

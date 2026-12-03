@@ -5,14 +5,17 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
-  IsUUID,
+  Matches,
   Min,
   MaxLength,
 } from 'class-validator';
 
 export class ConfigureOrgCatalogueDto {
   @ApiProperty({ description: 'UUID of the GlobalServiceDefinition' })
-  @IsUUID('all')
+  @IsString()
+  @Matches(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, {
+    message: '$property must be a UUID',
+  })
   @IsNotEmpty()
   globalServiceId!: string;
 
