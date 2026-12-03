@@ -64,6 +64,9 @@ export class VolunteerSkill {
   @Column({ name: 'document_id', type: 'uuid', nullable: true })
   documentId?: string | null;
 
+  @Column({ name: 'is_active', type: 'boolean', default: true })
+  isActive!: boolean;
+
   @ManyToOne(() => MembershipDocument, { onDelete: 'SET NULL', nullable: true })
   @JoinColumn({ name: 'document_id' })
   document?: MembershipDocument | null;

@@ -1493,6 +1493,20 @@ export function ServiceOperations({
               </ActionForm>
             </div>
 
+            {/* PENDING SKILL VERIFICATION REQUESTS */}
+            <PendingSkillVerificationsCard
+              base={base}
+              revision={revision + dashboardRevision}
+              busy={busy}
+              onDecide={(membershipId, skillCode, status) =>
+                save(`${base}/volunteers/skills/verify`, {
+                  membershipId,
+                  skillCode,
+                  status,
+                })
+              }
+            />
+
             {/* VERIFY VOLUNTEER SKILL */}
             <div className="ops-card">
               <ActionForm
@@ -1522,5 +1536,123 @@ export function ServiceOperations({
         )}
       </fieldset>
     </section>
+  );
+}
+
+type PendingSkillRow = {
+  id: string;
+  membershipId: string;
+  volunteerName: string;
+  membershipNumber?: string | null;
+  skillCode: string;
+  skillLabel: string;
+  note?: string | null;
+  submittedAt: string;
+};
+
+function PendingSkillVerificationsCard({
+  base,
+  revision,
+  busy,
+  onDecide,
+}: {
+  base: string;
+  revision: number;
+  busy: boolean;
+  onDecide: (membershipId: string, skillCode: string, status: 'VERIFIED' | 'REJECTED') => Promise<void>;
+}) {
+  const [items, setItems] = useState<PendingSkillRow[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    api<PendingSkillRow[]>(`${base}/volunteers/skills/pending`)
+      .then((rows) => {
+        if (active) setItems(Array.isArray(rows) ? rows : []);
+      })
+      .catch(() => {
+        if (active) setItems([]);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [base, revision]);
+
+  return (
+    <div className="ops-card">
+      <div className="ops-card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+        <div>
+          <h4 style={{ margin: 0 }}>Pending Skill Verifications</h4>
+          <p className="help-text" style={{ margin: '2px 0 0' }}>
+            Volunteer skill requests submitted from the mobile app.
+          </p>
+        </div>
+        <span className="sc-code-tag">{items.length} pending</span>
+      </div>
+      {loading ? (
+        <p className="help-text">Loading skill requests…</p>
+      ) : items.length === 0 ? (
+        <p className="help-text">No pending skill verification requests right now.</p>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {items.map((item) => (
+            <div
+              key={item.id}
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 12,
+                padding: '10px 12px',
+                borderRadius: 12,
+                border: '1px solid #e2e8f0',
+                background: '#f8fafc',
+                flexWrap: 'wrap',
+              }}
+            >
+              <div>
+                <strong>{item.volunteerName}</strong>
+                {item.membershipNumber && (
+                  <span className="help-text" style={{ marginLeft: 8 }}>
+                    {item.membershipNumber}
+                  </span>
+                )}
+                <div style={{ marginTop: 4, fontSize: 13 }}>
+                  <span className="sc-code-tag">{item.skillLabel}</span>{' '}
+                  <code style={{ fontSize: 11, color: '#64748b' }}>{item.skillCode}</code>
+                </div>
+                {item.note && (
+                  <p className="help-text" style={{ margin: '4px 0 0' }}>
+                    “{item.note}”
+                  </p>
+                )}
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={busy}
+                  onClick={() => void onDecide(item.membershipId, item.skillCode, 'VERIFIED')}
+                >
+                  Verify
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm sc-deactivate-btn"
+                  disabled={busy}
+                  onClick={() => void onDecide(item.membershipId, item.skillCode, 'REJECTED')}
+                >
+                  Reject
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }

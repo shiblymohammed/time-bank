@@ -962,6 +962,7 @@ export default function AdminDashboard(): React.JSX.Element {
   const [menuOpen, setMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [portalNotice, setPortalNotice] = useState<{ org: string; nonce: number } | null>(null);
   const notificationsTrigger = useRef<HTMLButtonElement>(null);
   const [notifications, setNotifications] = useState<AdminNotification[]>([]);
   const [notificationsLoading, setNotificationsLoading] = useState(false);
@@ -1290,9 +1291,9 @@ export default function AdminDashboard(): React.JSX.Element {
     };
   }, [notificationsOpen]);
   useEffect(() => {
-    if (!notificationsOpen || !profile) return;
+    if (!profile || (!notificationsOpen && !isMerchantScope)) return;
     const controller = new AbortController();
-    setNotificationsLoading(true);
+    if (notificationsOpen) setNotificationsLoading(true);
     setNotificationsError('');
     void backend<{ items: AdminNotification[] }>(
       '/notifications/inbox',
@@ -1317,7 +1318,14 @@ export default function AdminDashboard(): React.JSX.Element {
         if (!controller.signal.aborted) setNotificationsLoading(false);
       });
     return () => controller.abort();
-  }, [notificationsOpen, notificationsRevision, profile, expired]);
+  }, [notificationsOpen, notificationsRevision, profile, expired, isMerchantScope]);
+  useEffect(() => {
+    if (!isMerchantScope) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') setNotificationsRevision(n => n + 1);
+    }, 10000);
+    return () => clearInterval(timer);
+  }, [isMerchantScope]);
   useEffect(() => {
     const controller = new AbortController();
     api<Profile>('/api/session', 'GET', undefined, controller.signal)
@@ -2449,7 +2457,8 @@ export default function AdminDashboard(): React.JSX.Element {
             ))}
           {tab === 'loyalty' && (
             <Loyalty
-              key={tenant}
+              key={tenant + ':' + (portalNotice?.nonce ?? 0)}
+              openPortal={portalNotice?.org === tenant}
               organizationId={tenant === 'GLOBAL' ? null : tenant}
               organizations={organizations}
               onSelectOrganization={changeScope}
@@ -5118,6 +5127,17 @@ export default function AdminDashboard(): React.JSX.Element {
                           </time>
                         </div>
                         <p>{notification.body}</p>
+                        {notification.type === 'SHOP_REWARD_CLAIM' && approved(profile!).some(m =>
+                          m.organizationId === notification.data.organizationId && m.roles.includes('MERCHANT')) && (
+                          <button className="btn btn-secondary btn-sm" onClick={() => {
+                            const org = notification.data.organizationId;
+                            if (!org) return;
+                            setNotificationsOpen(false);
+                            changeScope(org);
+                            changeTab('loyalty');
+                            setPortalNotice({ org, nonce: Date.now() });
+                          }}>View shop claims</button>
+                        )}
                         {organizationName && <span className="notification-item-scope">{organizationName}</span>}
                       </div>
                     </article>

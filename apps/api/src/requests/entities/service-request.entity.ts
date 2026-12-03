@@ -184,6 +184,9 @@ export class ServiceRequest {
   @Column({ name: 'allows_cross_org_volunteers', type: 'boolean', default: false })
   allowsCrossOrgVolunteers!: boolean;
 
+  @Column({ name: 'preferred_volunteer_membership_id', type: 'uuid', nullable: true })
+  preferredVolunteerMembershipId?: string | null;
+
   @OneToMany(() => VolunteerAssignment, (assignment) => assignment.serviceRequest)
   assignments?: VolunteerAssignment[];
 

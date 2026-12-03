@@ -1,6 +1,7 @@
 'use client';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ApiError, backend } from '@/lib/api';
+import { ApiError, backend, backendFormData } from '@/lib/api';
+import { MerchantClaims } from './merchant-claims';
 import { Icon } from '@/components/icons';
 
 type Row = Record<string, unknown>;
@@ -69,6 +70,7 @@ export function Loyalty({
   isMerchant,
   onExpired,
   dashboardRevision,
+  openPortal = false,
 }: {
   organizationId: string | null;
   organizations?: OrgOption[];
@@ -79,6 +81,7 @@ export function Loyalty({
   isMerchant: boolean;
   onExpired: () => void;
   dashboardRevision: number;
+  openPortal?: boolean;
 }) {
   const [revision, revise] = useState(0),
     [busy, setBusy] = useState(false),
@@ -259,6 +262,70 @@ export function Loyalty({
     }
   }
   const post = (path: string, body?: unknown) => backend(base + path, 'POST', body ?? {});
+  const uploadShopPhoto = (shopId: string, file: File) =>
+    run(async () => {
+      const form = new FormData();
+      form.append('file', file);
+      await backendFormData(`${base}/shops/${shopId}/photo`, form, 'PUT');
+    });
+  const removeShopPhoto = (shopId: string) =>
+    run(() => backend(`${base}/shops/${shopId}/photo`, 'DELETE'));
+  const shopPhotoControls = (shop: Row) => {
+    const shopId = words(shop.id);
+    const photoVersion = words(shop.photo_version);
+    return (
+      <div
+        className="cu-action-row"
+        style={{ alignItems: 'center', gap: '12px', flexWrap: 'wrap', marginTop: '8px' }}
+      >
+        {photoVersion ? (
+          <img
+            src={`/api/backend${base}/shops/${shopId}/photo?v=${encodeURIComponent(photoVersion)}`}
+            alt={`${words(shop.name)} storefront`}
+            style={{
+              width: 112,
+              height: 70,
+              objectFit: 'cover',
+              borderRadius: 10,
+              border: '1px solid #e2e8f0',
+              background: '#f8fafc',
+            }}
+          />
+        ) : (
+          <span className="help-text" style={{ margin: 0 }}>
+            No shop photo yet
+          </span>
+        )}
+        <label
+          className="btn btn-secondary btn-sm"
+          style={{ cursor: pending ? 'not-allowed' : 'pointer', opacity: pending ? 0.6 : 1 }}
+        >
+          {photoVersion ? 'Change shop photo' : 'Upload shop photo'}
+          <input
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            disabled={pending}
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (file) void uploadShopPhoto(shopId, file);
+            }}
+          />
+        </label>
+        {photoVersion && (
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm sc-deactivate-btn"
+            disabled={pending}
+            onClick={() => void removeShopPhoto(shopId)}
+          >
+            Remove photo
+          </button>
+        )}
+      </div>
+    );
+  };
   const [enabled, setEnabled] = useState(false),
     [rate, setRate] = useState('0'),
     [cap, setCap] = useState('0'),
@@ -303,36 +370,7 @@ export function Loyalty({
     endsAt: '',
   });
   const [award, setAward] = useState({ member: '', coins: '', reason: '' });
-  const [token, setToken] = useState('');
-  const [receipt, setReceipt] = useState<Row | null>(null);
   const iso = (value: string) => new Date(value).toISOString();
-  async function consume(value: string) {
-    const result = (await post('/redemptions/consume', { token: value })) as Row;
-    setReceipt(result);
-    setToken('');
-  }
-  async function scan(file: File) {
-    const Detector = (
-      window as unknown as {
-        BarcodeDetector?: new (options: { formats: string[] }) => {
-          detect: (source: ImageBitmap) => Promise<{ rawValue: string }[]>;
-        };
-      }
-    ).BarcodeDetector;
-    if (!Detector)
-      throw new Error(
-        'Camera QR reading is unavailable in this browser. Enter the member’s one-time code.',
-      );
-    const image = await createImageBitmap(file);
-    try {
-      const found = await new Detector({ formats: ['qr_code'] }).detect(image);
-      if (!found[0])
-        throw new Error('No QR code found. Try a clearer photo or enter the one-time code.');
-      await consume(found[0].rawValue);
-    } finally {
-      image.close();
-    }
-  }
   const decide = (kind: string, id: unknown, approve: boolean) =>
     run(() => post(`/${kind}/${words(id)}/decide`, { approve }));
   const actionButtons = (kind: string, row: Row, allowed: boolean) =>
@@ -358,7 +396,7 @@ export function Loyalty({
     ) : null;
 
   const isMerchantOnly = isMerchant && !canManage && !canProposeAwards && !isGlobal;
-  const defaultSection = isMerchantOnly
+  const defaultSection = isMerchantOnly || (isMerchant && openPortal)
     ? 'portal'
     : !org
       ? 'settings'
@@ -1123,6 +1161,7 @@ export function Loyalty({
                         </div>
 
                         {actionButtons('merchants', m, true)}
+                        {shopPhotoControls(m)}
 
                         {m.status === 'APPROVED' && (
                           <div className="cu-action-row">
@@ -1409,6 +1448,9 @@ export function Loyalty({
       {/* TAB 4: MERCHANT ROLE PORTAL */}
       {org && isMerchant && section === 'portal' && (
         <div className="tc-stack">
+          {own.merchant?.status === 'APPROVED' && (
+            <MerchantClaims base={base} onExpired={onExpired} onApproved={() => revise(n => n + 1)} />
+          )}
           {!own.merchant || own.merchant.status === 'REJECTED' ? (
             <section className="na-card cu-section-card">
               <header className="cu-card-head">
@@ -1469,81 +1511,22 @@ export function Loyalty({
                 </div>
                 <Status row={own.merchant} />
               </header>
-              {own.merchant.status === 'APPROVED' && (
-                <div className="cu-card-body">
-                  <p className="help-text">
-                    Print your counter QR code so members can browse and redeem your offers in the Time Bank Wallet.
-                  </p>
-                  {qrControls(words(own.merchant.id))}
-                </div>
-              )}
+              <div className="cu-card-body">
+                {shopPhotoControls(own.merchant)}
+                {own.merchant.status === 'APPROVED' && (
+                  <>
+                    <p className="help-text" style={{ marginTop: '12px' }}>
+                      Print your counter QR code so members can browse and redeem your offers in the Time Bank Wallet.
+                    </p>
+                    {qrControls(words(own.merchant.id))}
+                  </>
+                )}
+              </div>
             </section>
           )}
 
           {own.merchant?.status === 'APPROVED' && (
-            <div className="cu-moderation-grid">
-              {/* Redeem Customer Offer */}
-              <section className="na-card cu-section-card">
-                <header className="cu-card-head">
-                  <div className="cu-head-left">
-                    <span className="cu-head-icon is-emerald" aria-hidden="true">
-                      <Icon name="check" size={18} />
-                    </span>
-                    <div>
-                      <h3>Redeem Customer Offer</h3>
-                      <p>Enter the member’s one-time code or scan their QR code at checkout.</p>
-                    </div>
-                  </div>
-                </header>
-                <div className="cu-card-body">
-                  <form
-                    className="tc-stack"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      void run(() => consume(token));
-                    }}
-                  >
-                    <Field
-                      label="One-time code or scanned QR token"
-                      placeholder="Enter customer redemption code…"
-                      value={token}
-                      onChange={setToken}
-                    />
-                    <div className="cu-action-row">
-                      <button className="btn btn-primary" disabled={pending || !token.trim()}>
-                        Provide offer &amp; redeem
-                      </button>
-                      <label className="btn btn-secondary" style={{ cursor: 'pointer' }}>
-                        Scan QR photo
-                        <input
-                          type="file"
-                          accept="image/*"
-                          capture="environment"
-                          disabled={pending}
-                          style={{ display: 'none' }}
-                          onChange={(e) => {
-                            const file = e.target.files?.[0];
-                            e.target.value = '';
-                            if (file) void run(() => scan(file));
-                          }}
-                        />
-                      </label>
-                    </div>
-                  </form>
-
-                  {receipt && (
-                    <div className="ih-banner is-success" role="status">
-                      <Icon name="check" size={16} />
-                      <span>
-                        Redemption confirmed: <strong>{words(receipt.coins)} coins</strong> · Receipt{' '}
-                        <code>{words(receipt.id)}</code>
-                      </span>
-                    </div>
-                  )}
-                </div>
-              </section>
-
-              {/* Propose Offer */}
+            <div className="tc-stack">
               <section className="na-card cu-section-card">
                 <header className="cu-card-head">
                   <div className="cu-head-left">

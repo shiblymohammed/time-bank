@@ -1,18 +1,29 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Header,
+  HttpCode,
   Param,
   ParseUUIDPipe,
   Post,
+  Put,
+  Res,
+  StreamableFile,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { Response } from 'express';
 import { CurrentUserId } from '../authorization/decorators/current-user.decorator';
 import { AuthGuard } from '../auth/guards/auth.guard';
 import { OrganizationAccessGuard } from '../authorization/guards/organization-access.guard';
+import { PROFILE_PHOTO_MAX_BYTES } from '../identity/profile-photo.service';
 import { LoyaltyDecisionDto } from '../loyalty/dto/loyalty.dto';
 import {
+  ShopClaimDto,
   ConsumeRedemptionDto,
   IssueRedemptionDto,
   LoyaltyCampaignDto,
@@ -43,6 +54,12 @@ export class MerchantsController {
   ) {
     return this.merchants.onboard(org, user, dto);
   }
+  @Get('shops') @Header('Cache-Control', 'no-store') shops(
+    @Param('id', ParseUUIDPipe) org: string,
+    @CurrentUserId() user: string,
+  ) {
+    return this.merchants.activeShops(org, user);
+  }
   @Get('shops/:shopId/offers') @Header('Cache-Control', 'no-store') shopOffers(
     @Param('id', ParseUUIDPipe) org: string,
     @CurrentUserId() user: string,
@@ -50,12 +67,83 @@ export class MerchantsController {
   ) {
     return this.merchants.shopOffers(org, user, shop);
   }
+  @Post('shops/:shopId/visits/:visitId') @Header('Cache-Control', 'no-store') visit(
+    @Param('id', ParseUUIDPipe) org: string,
+    @CurrentUserId() user: string,
+    @Param('shopId', ParseUUIDPipe) shop: string,
+    @Param('visitId', ParseUUIDPipe) visit: string,
+  ) {
+    return this.merchants.visit(org, user, shop, visit);
+  }
+  @Post('claims') claim(
+    @Param('id', ParseUUIDPipe) org: string,
+    @CurrentUserId() user: string,
+    @Body() dto: ShopClaimDto,
+  ) {
+    return this.merchants.claim(org, user, dto);
+  }
+  @Get('claims/active') @Header('Cache-Control', 'no-store') activeClaim(
+    @Param('id', ParseUUIDPipe) org: string,
+    @CurrentUserId() user: string,
+  ) {
+    return this.merchants.activeClaim(org, user);
+  }
+  @Get('merchant/activity') @Header('Cache-Control', 'no-store') activity(
+    @Param('id', ParseUUIDPipe) org: string,
+    @CurrentUserId() user: string,
+  ) {
+    return this.merchants.activity(org, user);
+  }
+  @Post('claims/:claimId/approve') approveClaim(
+    @Param('id', ParseUUIDPipe) org: string,
+    @CurrentUserId() user: string,
+    @Param('claimId', ParseUUIDPipe) id: string,
+  ) {
+    return this.merchants.approveClaim(org, user, id);
+  }
   @Get('shops/:shopId/qr') @Header('Cache-Control', 'no-store') shopQr(
     @Param('id', ParseUUIDPipe) org: string,
     @CurrentUserId() user: string,
     @Param('shopId', ParseUUIDPipe) shop: string,
   ) {
     return this.merchants.shopQr(org, user, shop);
+  }
+  @Put('shops/:shopId/photo')
+  @HttpCode(200)
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: PROFILE_PHOTO_MAX_BYTES, files: 1, fields: 0 } }),
+  )
+  uploadShopPhoto(
+    @Param('id', ParseUUIDPipe) org: string,
+    @CurrentUserId() user: string,
+    @Param('shopId', ParseUUIDPipe) shop: string,
+    @UploadedFile() file: { buffer: Buffer } | undefined,
+  ) {
+    return this.merchants.uploadShopPhoto(org, user, shop, file);
+  }
+  @Delete('shops/:shopId/photo')
+  removeShopPhoto(
+    @Param('id', ParseUUIDPipe) org: string,
+    @CurrentUserId() user: string,
+    @Param('shopId', ParseUUIDPipe) shop: string,
+  ) {
+    return this.merchants.removeShopPhoto(org, user, shop);
+  }
+  @Get('shops/:shopId/photo')
+  async shopPhoto(
+    @Param('id', ParseUUIDPipe) org: string,
+    @CurrentUserId() user: string,
+    @Param('shopId', ParseUUIDPipe) shop: string,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const bytes = await this.merchants.readShopPhoto(org, user, shop);
+    response.set({
+      'Content-Type': 'image/jpeg',
+      'Content-Disposition': 'inline; filename="shop-photo.jpg"',
+      'Cache-Control': 'private, max-age=3600',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    return new StreamableFile(bytes);
   }
   @Get('review') review(@Param('id', ParseUUIDPipe) org: string, @CurrentUserId() user: string) {
     return this.merchants.review(org, user);

@@ -21,6 +21,7 @@ import { VolunteerCreditRequests1729118400041 } from '../src/database/migrations
 import { CreationChannel, UrgencyType, ServiceRequestStatus } from '@ktb/shared-types';
 import { NearbyService } from '../src/nearby/nearby.service';
 import { NearbyRequestsService } from '../src/nearby/nearby-requests.service';
+import { ShopRewardClaims1729118400048 } from '../src/database/migrations/1729118400048-ShopRewardClaims';
 import { ServiceRequestPhotos1729118400046 } from '../src/database/migrations/1729118400046-ServiceRequestPhotos';
 import { ProfilePhotoService } from '../src/identity/profile-photo.service';
 import { DocumentStorage } from '../src/wards/noc-storage';
@@ -199,6 +200,7 @@ describe('Volunteer booking concurrency against PostgreSQL', () => {
       InstantHelpVoiceNotes1729118400040,
       VolunteerCreditRequests1729118400041,
       ServiceRequestPhotos1729118400046,
+      ShopRewardClaims1729118400048,
     ],
     synchronize: false,
     extra: {
@@ -417,7 +419,7 @@ describe('Volunteer booking concurrency against PostgreSQL', () => {
   describe('Nearby request discovery', () => {
     let feed: NearbyRequestsService;
     const photos = {readVersion: jest.fn(async()=>Buffer.from('shared-avatar'))};
-    beforeEach(()=>{ feed=new NearbyRequestsService(db,authorization,photos as any); });
+    beforeEach(()=>{ feed=new NearbyRequestsService(db,authorization,photos as any,service); });
     async function shared(org=orgA,ward='1') {
       const requestId=await request(undefined,org);
       await db.query(`UPDATE service_requests SET status='MATCHING_ACTIVE',scheduled_start_time=now()+interval '2 hours',
@@ -698,6 +700,7 @@ describe('Volunteer booking concurrency against PostgreSQL', () => {
       db.getRepository(CreditDonation),
       db.getRepository(CommunityCreditPool),
       audit,
+      new NotificationsService(db.getRepository(PushDevice), db, new PushSender(new ConfigService())),
     );
     service = new MatchingService(
       db.getRepository(VolunteerSkill),
@@ -3933,7 +3936,8 @@ describe('Volunteer booking concurrency against PostgreSQL', () => {
       root = await grant('+919000000099', 'SUPER_ADMIN');
       admin = await grant('+919000000098', 'MUNICIPALITY_ADMIN');
       merchant = await grant('+919000000097', 'MERCHANT');
-      merchants = new MerchantsService(db, loyalty, new ConfigService({ JWT_SECRET: secret }));
+      merchants = new MerchantsService(db, loyalty, new ConfigService({ JWT_SECRET: secret }),
+        new NotificationsService(db.getRepository(PushDevice), db, new PushSender(new ConfigService())));
       await loyalty.setPolicy(root, policy);
       await loyalty.setProgram(orgA, admin, { enabled: true, leaderboardEnabled: true });
     });
@@ -4114,6 +4118,49 @@ describe('Volunteer booking concurrency against PostgreSQL', () => {
       await expect(
         merchants.consume(orgB, merchant, { token: '1234567890123456' }),
       ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('records a shop scan once and handles repeat claims and concurrent merchant approvals', async () => {
+      await paid();
+      const offer = await openOffer();
+      const visitId = randomUUID();
+      await Promise.all([1,2].map(() => merchants.visit(orgA, volunteer, offer.merchant_id, visitId)));
+      const claim = { visitId, offerId: offer.id, clientOperationId: randomUUID() };
+      await expect(merchants.claim(orgA, otherVolunteer, claim)).rejects.toThrow(NotFoundException);
+      const [one, two] = await Promise.all([
+        merchants.claim(orgA, volunteer, claim),
+        merchants.claim(orgA, volunteer, { ...claim, clientOperationId: randomUUID() }),
+      ]);
+      expect(two.id).toBe(one.id);
+      expect((await merchants.activeClaim(orgA, volunteer)).claim.id).toBe(one.id);
+      expect(await merchants.activity(orgA, merchant)).toMatchObject({
+        pending: [{ id: one.id, member_name: expect.any(String) }], visitors: [{ id:visitId }], history: [],
+      });
+      expect(await db.getRepository(NotificationOutbox).countBy({ type:'SHOP_REWARD_CLAIM',userId:merchant })).toBe(1);
+      const stranger = await grant('+919000000096','MERCHANT');
+      await expect(merchants.approveClaim(orgA, stranger, one.id)).rejects.toThrow(NotFoundException);
+      const approvals = await Promise.all([1,2].map(() => merchants.approveClaim(orgA,merchant,one.id)));
+      expect(approvals.filter(r => !r.replayed)).toHaveLength(1);
+      expect(await wallet()).toMatchObject({balance:70});
+      expect((await merchants.claim(orgA,volunteer,claim)).status).toBe('REDEEMED');
+      expect(await merchants.activity(orgA,merchant)).toMatchObject({pending:[], history:[{id:one.id,status:'REDEEMED'}]});
+    });
+
+    it('keeps expired and cancelled shop claims in history without spending coins', async () => {
+      await paid();
+      const offer = await openOffer();
+      const visitId = randomUUID();
+      await merchants.visit(orgA,volunteer,offer.merchant_id,visitId);
+      const request = () => merchants.claim(orgA,volunteer,{ visitId,offerId:offer.id,clientOperationId:randomUUID() });
+      const first = await request();
+      await merchants.cancel(orgA,volunteer,first.id);
+      await expect(merchants.approveClaim(orgA,merchant,first.id)).rejects.toThrow(ConflictException);
+      const next = await request();
+      await db.query("UPDATE loyalty_redemptions SET expires_at=now()-interval '1 second' WHERE id=$1",[next.id]);
+      await expect(merchants.approveClaim(orgA,merchant,next.id)).rejects.toThrow(ConflictException);
+      expect(await merchants.activeClaim(orgA,volunteer)).toEqual({claim:null});
+      expect((await merchants.activity(orgA,merchant)).history.map((c: { status: string }) => c.status).sort()).toEqual(['CANCELLED','EXPIRED']);
+      expect(await wallet()).toMatchObject({balance:80});
     });
 
     it('uses one debit for simultaneous QR/manual redemption retries and leaves time credits untouched', async () => {

@@ -1,6 +1,6 @@
 'use client';
 import React, { useEffect, useState, useRef } from 'react';
-import { backend, ApiError } from '@/lib/api';
+import { backend, backendFormData, ApiError } from '@/lib/api';
 import type { Action } from '@/lib/admin-types';
 import { staffing, skillCodes } from '@/lib/catalogue-utils';
 import { Icon } from './icons';
@@ -19,6 +19,7 @@ type Service = {
   requiresSkills: boolean;
   requiredSkillCodes: string[];
   isHazardousPhysical?: boolean;
+  photoVersion?: string | null;
 };
 
 type Local = {
@@ -336,6 +337,34 @@ export function ServiceCatalogue({
 
     return matchesSearch && matchesCategory && matchesSkill && matchesStatus;
   });
+
+  async function uploadServicePhoto(service: Service, file: File) {
+    setError('');
+    setNotice('');
+    try {
+      const form = new FormData();
+      form.append('file', file);
+      await backendFormData(`/catalogue/global/${service.id}/photo`, form, 'PUT');
+      setNotice(`Photo updated for “${service.nameEn}”.`);
+      setLocalRevision((value) => value + 1);
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) onExpired();
+      else setError(cause instanceof Error ? cause.message : 'Unable to upload service photo.');
+    }
+  }
+
+  async function removeServicePhoto(service: Service) {
+    setError('');
+    setNotice('');
+    try {
+      await backend(`/catalogue/global/${service.id}/photo`, 'DELETE');
+      setNotice(`Photo removed for “${service.nameEn}”.`);
+      setLocalRevision((value) => value + 1);
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) onExpired();
+      else setError(cause instanceof Error ? cause.message : 'Unable to remove service photo.');
+    }
+  }
 
   async function linkApprovedProposal(proposal: ServiceProposal, service: Service) {
     try {
@@ -1310,7 +1339,11 @@ export function ServiceCatalogue({
                     <div className="sc-card-media">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
-                        src={visual.url}
+                        src={
+                          service.photoVersion
+                            ? `/api/backend/catalogue/global/${service.id}/photo?v=${encodeURIComponent(service.photoVersion)}`
+                            : visual.url
+                        }
                         alt={service.nameEn}
                         onError={(e) => {
                           (e.target as HTMLImageElement).src =
@@ -1381,6 +1414,36 @@ export function ServiceCatalogue({
                     </div>
 
                     <footer className="sc-card-footer">
+                      <label
+                        className="btn btn-secondary btn-sm"
+                        style={{
+                          cursor: pending ? 'not-allowed' : 'pointer',
+                          opacity: pending ? 0.6 : 1,
+                        }}
+                      >
+                        {service.photoVersion ? 'Change photo' : 'Add photo'}
+                        <input
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp"
+                          disabled={pending}
+                          style={{ display: 'none' }}
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = '';
+                            if (file) void uploadServicePhoto(service, file);
+                          }}
+                        />
+                      </label>
+                      {service.photoVersion && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm sc-deactivate-btn"
+                          disabled={pending}
+                          onClick={() => void removeServicePhoto(service)}
+                        >
+                          Remove photo
+                        </button>
+                      )}
                       {organizationId ? (
                         <>
                           {(service.isActive || local?.isEnabled) && (
@@ -1889,6 +1952,7 @@ function AddServiceModal({
       '',
   );
   const [uploadedFileName, setUploadedFileName] = useState('');
+  const [uploadedFile, setUploadedFile] = useState<File | null>(null);
   const [isProcessingFile, setIsProcessingFile] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -1951,6 +2015,7 @@ function AddServiceModal({
       setError('');
       const dataUri = await resizeImageToDataUri(file, 400, 0.75);
       setImageUrl(dataUri);
+      setUploadedFile(file);
       setUploadedFileName(file.name);
     } catch {
       setError('Could not process this image file. Please try another.');
@@ -1973,6 +2038,7 @@ function AddServiceModal({
     resizeImageToDataUri(file, 400, 0.75)
       .then((dataUri) => {
         setImageUrl(dataUri);
+        setUploadedFile(file);
         setUploadedFileName(file.name);
         setError('');
       })
@@ -2000,7 +2066,7 @@ function AddServiceModal({
 
     try {
       let finalDescriptionEn = descriptionEn.trim();
-      if (imageUrl.trim()) {
+      if (!uploadedFile && imageUrl.trim() && !imageUrl.trim().startsWith('data:')) {
         finalDescriptionEn = `[img:${imageUrl.trim()}] ${finalDescriptionEn}`.trim();
       }
 
@@ -2024,6 +2090,18 @@ function AddServiceModal({
       };
 
       const result = await backend<Service>('/catalogue/global', 'POST', payload);
+      if (uploadedFile && result?.id) {
+        const form = new FormData();
+        form.append('file', uploadedFile);
+        const uploaded = await backendFormData<{ photoVersion?: string }>(
+          `/catalogue/global/${result.id}/photo`,
+          form,
+          'PUT',
+        );
+        if (uploaded?.photoVersion) {
+          result.photoVersion = uploaded.photoVersion;
+        }
+      }
       onSuccess(result, publishOrganizationIds.length);
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) {
@@ -2179,7 +2257,7 @@ function AddServiceModal({
                 </div>
               </div>
 
-              <details>
+              <details open>
                 <summary>Service photo</summary>
               <div className="modal-section-card">
                 <div className="modal-section-card-title">
@@ -2706,6 +2784,7 @@ function EditServiceModal({
 
   const [uploadMode, setUploadMode] = useState<'upload' | 'library' | 'url'>('upload');
   const [uploadedFileName, setUploadedFileName] = useState('');
+  const [uploadedFile, setUploadedFile] = useState<File | null>(null);
   const [isProcessingFile, setIsProcessingFile] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -2743,6 +2822,7 @@ function EditServiceModal({
       setError('');
       const dataUri = await resizeImageToDataUri(file, 400, 0.75);
       setImageUrl(dataUri);
+      setUploadedFile(file);
       setUploadedFileName(file.name);
     } catch {
       setError('Could not process image file.');
@@ -2765,6 +2845,7 @@ function EditServiceModal({
     resizeImageToDataUri(file, 400, 0.75)
       .then((dataUri) => {
         setImageUrl(dataUri);
+        setUploadedFile(file);
         setUploadedFileName(file.name);
         setError('');
       })
@@ -2783,7 +2864,7 @@ function EditServiceModal({
 
     try {
       let finalDescriptionEn = descriptionEn.trim();
-      if (imageUrl.trim()) {
+      if (!uploadedFile && imageUrl.trim() && !imageUrl.trim().startsWith('data:')) {
         finalDescriptionEn = `[img:${imageUrl.trim()}] ${finalDescriptionEn}`.trim();
       }
 
@@ -2801,6 +2882,11 @@ function EditServiceModal({
       };
 
       await backend(`/catalogue/global/${service.id}`, 'PATCH', payload);
+      if (uploadedFile) {
+        const form = new FormData();
+        form.append('file', uploadedFile);
+        await backendFormData(`/catalogue/global/${service.id}/photo`, form, 'PUT');
+      }
       onSuccess();
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) {

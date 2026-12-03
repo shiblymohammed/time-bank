@@ -478,6 +478,11 @@ export class RequestsService {
       matchingRadiusKm: 3.0,
       matchingTier: 1,
       allowsCrossOrgVolunteers: dto.allowsCrossOrgVolunteers ?? false,
+      preferredVolunteerMembershipId:
+        dto.preferredVolunteerMembershipId &&
+        dto.preferredVolunteerMembershipId !== beneficiaryMembershipId
+          ? dto.preferredVolunteerMembershipId
+          : null,
     });
 
     const saved = await requestRepo.save(request);

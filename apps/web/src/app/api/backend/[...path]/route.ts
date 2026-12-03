@@ -25,8 +25,11 @@ const ROUTES: [methods: string, pattern: RegExp][] = [
     new RegExp(`^${ORG}/loyalty/(?:settings|merchant|offers|campaigns|engagement)$`, 'i'),
   ],
   ['GET', new RegExp(`^${ORG}/loyalty/(?:review|wallet|leaderboard)$`, 'i')],
+  ['GET', new RegExp(`^${ORG}/loyalty/(?:merchant/activity|claims/active)$`, 'i')],
+  ['POST', new RegExp(`^${ORG}/loyalty/(?:shops/${ID}/visits/${ID}|claims|claims/${ID}/approve)$`, 'i')],
   ['POST', new RegExp(`^${ORG}/loyalty/merchant/onboard$`, 'i')],
   ['GET', new RegExp(`^${ORG}/loyalty/shops/${ID}/(?:offers|qr)$`, 'i')],
+  ['GET PUT DELETE', new RegExp(`^${ORG}/loyalty/shops/${ID}/photo$`, 'i')],
   [
     'POST',
     new RegExp(
@@ -58,6 +61,7 @@ const ROUTES: [methods: string, pattern: RegExp][] = [
   ['GET POST', new RegExp(`^${ORG}/appeals(?:/|$)`, 'i')],
   ['GET POST PATCH', /^\/catalogue\/categories(?:\/[a-f0-9-]+)?$/i],
   ['GET POST PATCH', /^\/catalogue\/global(?:\/[a-f0-9-]+)?$/i],
+  ['GET PUT DELETE', /^\/catalogue\/global\/[a-f0-9-]+\/photo$/i],
   ['GET', /^\/catalogue\/proposals$/],
   ['PATCH', /^\/catalogue\/proposals\/[a-f0-9-]+\/review$/i],
   ['GET', new RegExp(`^${ORG}/catalogue(?:/${ID})?$`, 'i')],
@@ -90,6 +94,7 @@ const ROUTES: [methods: string, pattern: RegExp][] = [
   ['DELETE', new RegExp(`^${ORG}/zones/${ID}/volunteers/${ID}$`, 'i')],
   ['GET', new RegExp(`^${ORG}/volunteers/${ID}/(?:availability|skills|zones)$`, 'i')],
   ['PUT', new RegExp(`^${ORG}/volunteers/${ID}/availability$`, 'i')],
+  ['GET', new RegExp(`^${ORG}/volunteers/skills/pending$`, 'i')],
   ['POST', new RegExp(`^${ORG}/volunteers/skills/verify$`, 'i')],
   ['GET', /^\/donation-pools$/],
   ['GET', /^\/notifications\/inbox$/],
@@ -107,8 +112,10 @@ const allowed = (method: string, resource: string) =>
       (methods === '*' || methods.split(' ').includes(method)) && pattern.test(resource),
   );
 const FILE_DOWNLOADS =
-  /(?:\/reports(?:\/sponsor\/[a-f0-9-]+)?\/download|\/loyalty\/achievements\/[a-f0-9-]+\/certificate|\/memberships\/documents\/[a-f0-9-]+\/file|\/community\/posts\/[a-f0-9-]+\/photo|\/community\/events\/[a-f0-9-]+\/photo|\/requests\/[a-f0-9-]+\/member-photo|\/instant-help\/[a-f0-9-]+\/(?:photos\/[a-f0-9-]+|voice))$/i;
+  /(?:\/reports(?:\/sponsor\/[a-f0-9-]+)?\/download|\/loyalty\/achievements\/[a-f0-9-]+\/certificate|\/loyalty\/shops\/[a-f0-9-]+\/photo|\/catalogue\/global\/[a-f0-9-]+\/photo|\/memberships\/documents\/[a-f0-9-]+\/file|\/community\/posts\/[a-f0-9-]+\/photo|\/community\/events\/[a-f0-9-]+\/photo|\/requests\/[a-f0-9-]+\/member-photo|\/instant-help\/[a-f0-9-]+\/(?:photos\/[a-f0-9-]+|voice))$/i;
 const POST_PHOTO = new RegExp(`^${ORG}/community/(?:posts|events)/${ID}/photo$`, 'i');
+const SHOP_PHOTO = new RegExp(`^${ORG}/loyalty/shops/${ID}/photo$`, 'i');
+const SERVICE_PHOTO = /^\/catalogue\/global\/[a-f0-9-]+\/photo$/i;
 const REQUEST_MEMBER_PHOTO = new RegExp(`^${ORG}/requests/${ID}/member-photo$`, 'i');
 const INSTANT_PHOTO = new RegExp(`^${ORG}/instant-help/${ID}/photos/${ID}$`, 'i');
 const INSTANT_VOICE = new RegExp(`^${ORG}/instant-help/${ID}/voice$`, 'i');
@@ -128,7 +135,13 @@ async function proxy(request: NextRequest, context: Context) {
         upstreamFile(resource + request.nextUrl.search, token),
       );
       const content = file.body as GatewayFile;
-      if (POST_PHOTO.test(resource) || INSTANT_PHOTO.test(resource) || REQUEST_MEMBER_PHOTO.test(resource)) {
+      if (
+        POST_PHOTO.test(resource) ||
+        SHOP_PHOTO.test(resource) ||
+        SERVICE_PHOTO.test(resource) ||
+        INSTANT_PHOTO.test(resource) ||
+        REQUEST_MEMBER_PHOTO.test(resource)
+      ) {
         if (content.contentType !== 'image/jpeg')
           throw new GatewayError('Unexpected photo type', 502);
         return respondFile({ ...content, disposition: 'inline' }, file.renewed);

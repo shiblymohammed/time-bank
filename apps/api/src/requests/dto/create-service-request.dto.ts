@@ -38,6 +38,13 @@ export class CreateServiceRequestDto {
   serviceCatalogId!: string;
 
   @ApiPropertyOptional({
+    description: 'Optional verified volunteer membership UUID to prioritize first in matching',
+  })
+  @IsUUID()
+  @IsOptional()
+  preferredVolunteerMembershipId?: string;
+
+  @ApiPropertyOptional({
     description: 'Optional client idempotency key to prevent double bookings',
   })
   @IsString()

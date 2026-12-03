@@ -43,3 +43,7 @@ export class IssueRedemptionDto {
 export class ConsumeRedemptionDto {
   @IsString() @Matches(/\S/) @MinLength(12) @MaxLength(100) token!: string;
 }
+
+export class ShopClaimDto extends IssueRedemptionDto {
+  @IsUUID() visitId!: string;
+}

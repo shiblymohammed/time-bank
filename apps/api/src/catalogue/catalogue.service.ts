@@ -4,9 +4,11 @@ import {
   ConflictException,
   BadRequestException,
 } from '@nestjs/common';
+import { createHash } from 'crypto';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
 import { OrganizationStatus, ServiceProposalStatus } from '@ktb/shared-types';
+import { prepareProfilePhoto } from '../identity/profile-photo.service';
 
 import { ServiceCategory } from './entities/service-category.entity';
 import { GlobalServiceDefinition } from './entities/global-service-definition.entity';
@@ -301,7 +303,63 @@ export class CatalogueService {
       qb.andWhere('gs.categoryId = :categoryId', { categoryId });
     }
 
-    return qb.getMany();
+    const services = await qb.getMany();
+    await this.attachPhotoVersions(services);
+    return services;
+  }
+
+  private async attachPhotoVersions(services: GlobalServiceDefinition[]): Promise<void> {
+    const ids = [...new Set(services.map((s) => s.id).filter(Boolean))];
+    if (!ids.length || typeof this.globalServiceRepo.manager?.query !== 'function') return;
+    const rows: { global_service_id: string; version: string }[] =
+      await this.globalServiceRepo.manager.query(
+        'SELECT global_service_id, version FROM global_service_photos WHERE global_service_id = ANY($1::uuid[])',
+        [ids],
+      );
+    const byId = new Map(rows.map((r) => [r.global_service_id, r.version]));
+    for (const service of services) {
+      (service as GlobalServiceDefinition & { photoVersion?: string | null }).photoVersion =
+        byId.get(service.id) ?? null;
+    }
+  }
+
+  async uploadServicePhoto(serviceId: string, file: { buffer: Buffer } | undefined) {
+    if (!file?.buffer) throw new BadRequestException('Choose a service photo to upload');
+    const service = await this.globalServiceRepo.findOne({ where: { id: serviceId } });
+    if (!service) throw new NotFoundException(`Global service '${serviceId}' not found`);
+    const jpeg = await prepareProfilePhoto(file.buffer, true);
+    const digest = createHash('sha256').update(jpeg).digest('hex');
+    const [saved] = await this.globalServiceRepo.manager.query(
+      `INSERT INTO global_service_photos(global_service_id, jpeg, sha256, version, updated_at)
+       VALUES($1, $2, $3, gen_random_uuid(), now())
+       ON CONFLICT (global_service_id) DO UPDATE
+         SET jpeg = EXCLUDED.jpeg,
+             sha256 = EXCLUDED.sha256,
+             version = gen_random_uuid(),
+             updated_at = now()
+       RETURNING version`,
+      [serviceId, jpeg, digest],
+    );
+    return { serviceId, photoVersion: saved.version };
+  }
+
+  async removeServicePhoto(serviceId: string) {
+    const service = await this.globalServiceRepo.findOne({ where: { id: serviceId } });
+    if (!service) throw new NotFoundException(`Global service '${serviceId}' not found`);
+    await this.globalServiceRepo.manager.query(
+      'DELETE FROM global_service_photos WHERE global_service_id = $1',
+      [serviceId],
+    );
+    return { serviceId, photoVersion: null };
+  }
+
+  async readServicePhoto(serviceId: string): Promise<Buffer> {
+    const [row] = await this.globalServiceRepo.manager.query(
+      'SELECT jpeg FROM global_service_photos WHERE global_service_id = $1',
+      [serviceId],
+    );
+    if (!row?.jpeg) throw new NotFoundException('This service does not have a photo yet');
+    return Buffer.isBuffer(row.jpeg) ? row.jpeg : Buffer.from(row.jpeg);
   }
 
   /** Skill codes that active services ask for, so applicants can say what they can do. */
@@ -433,11 +491,15 @@ export class CatalogueService {
       where.isEnabled = true;
     }
 
-    return this.orgCatalogRepo.find({
+    const items = await this.orgCatalogRepo.find({
       where,
       relations: ['globalService', 'globalService.category'],
       order: { createdAt: 'ASC' },
     });
+    await this.attachPhotoVersions(
+      items.map((item) => item.globalService).filter((gs): gs is GlobalServiceDefinition => !!gs),
+    );
+    return items;
   }
 
   async getOrgCatalogueItem(orgId: string, id: string): Promise<OrganizationServiceCatalog> {

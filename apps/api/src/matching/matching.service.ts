@@ -402,6 +402,259 @@ export class MatchingService {
   }
 
   // ─── Volunteer Skills ───────────────────────────────────────────────────────
+  private skillLabelFromCode(code: string): string {
+    const words = code.replace(/[_-]+/g, ' ').trim().toLowerCase();
+    return words ? words.charAt(0).toUpperCase() + words.slice(1) : code;
+  }
+
+  private async getApprovedMembershipForUser(orgId: string, userId: string) {
+    const membership = await this.membershipRepo.findOne({
+      where: { organizationId: orgId, userId, status: MembershipStatus.APPROVED },
+    });
+    if (!membership) {
+      throw new ForbiddenException('An approved membership in this municipality is required');
+    }
+    return membership;
+  }
+
+  async getMySkillsCatalogue(orgId: string, userId: string) {
+    const membership = await this.getApprovedMembershipForUser(orgId, userId);
+    const catalogRows: { code: string; name_en: string; required_skill_codes: string[] | null }[] =
+      await this.dataSource.query(
+        `SELECT DISTINCT gs.code, gs.name_en, gs.required_skill_codes
+         FROM organization_service_catalog osc
+         JOIN global_service_definitions gs ON gs.id = osc.global_service_id
+         WHERE osc.organization_id = $1 AND osc.is_enabled = true AND gs.is_active = true`,
+        [orgId],
+      );
+
+    const codeToLabel = new Map<string, string>();
+    for (const row of catalogRows) {
+      const codes = Array.isArray(row.required_skill_codes) ? row.required_skill_codes : [];
+      if (codes.length > 0) {
+        for (const c of codes) {
+          const clean = c.trim().toUpperCase();
+          if (clean && !codeToLabel.has(clean)) {
+            codeToLabel.set(clean, this.skillLabelFromCode(clean));
+          }
+        }
+      } else if (row.code) {
+        const clean = row.code.trim().toUpperCase();
+        if (clean && !codeToLabel.has(clean)) {
+          codeToLabel.set(clean, row.name_en || this.skillLabelFromCode(clean));
+        }
+      }
+    }
+
+    const mine = await this.skillRepo.find({
+      where: { organizationId: orgId, membershipId: membership.id },
+      order: { updatedAt: 'DESC' },
+    });
+    const mineByCode = new Map(mine.map((s) => [s.skillCode.toUpperCase(), s]));
+    for (const s of mine) {
+      const clean = s.skillCode.toUpperCase();
+      if (!codeToLabel.has(clean)) {
+        codeToLabel.set(clean, this.skillLabelFromCode(clean));
+      }
+    }
+
+    const skills = [...codeToLabel.entries()]
+      .sort((a, b) => a[1].localeCompare(b[1]))
+      .map(([skillCode, label]) => {
+        const existing = mineByCode.get(skillCode);
+        return {
+          skillCode,
+          label,
+          status: existing?.status ?? 'UNVERIFIED',
+          isActive: existing ? existing.isActive !== false : false,
+          verificationNotes: existing?.verificationNotes ?? null,
+          verifiedAt: existing?.verifiedAt ?? null,
+        };
+      });
+
+    return { membershipId: membership.id, skills };
+  }
+
+  async submitMySkills(
+    orgId: string,
+    userId: string,
+    skillCodes: string[],
+    note?: string,
+  ) {
+    const membership = await this.getApprovedMembershipForUser(orgId, userId);
+    const cleaned = [
+      ...new Set(
+        skillCodes
+          .map((c) => (typeof c === 'string' ? c.trim().toUpperCase() : ''))
+          .filter((c) => c.length > 0 && c.length <= 50),
+      ),
+    ];
+    if (!cleaned.length) {
+      throw new BadRequestException('Select at least one skill to submit for verification');
+    }
+    if (cleaned.length > 20) {
+      throw new BadRequestException('Submit at most 20 skills at a time');
+    }
+
+    const cleanNote = note?.trim() ? note.trim().slice(0, 500) : null;
+    const updated: VolunteerSkill[] = [];
+
+    for (const code of cleaned) {
+      let existing = await this.skillRepo.findOne({
+        where: { membershipId: membership.id, skillCode: code },
+      });
+      if (existing?.status === SkillVerificationStatus.VERIFIED) {
+        continue; // Never downgrade an already-verified skill
+      }
+      if (!existing) {
+        existing = this.skillRepo.create({
+          organizationId: orgId,
+          membershipId: membership.id,
+          skillCode: code,
+          status: SkillVerificationStatus.PENDING_VERIFICATION,
+          verificationNotes: cleanNote,
+          isActive: true,
+        });
+      } else {
+        existing.status = SkillVerificationStatus.PENDING_VERIFICATION;
+        if (cleanNote) existing.verificationNotes = cleanNote;
+      }
+      updated.push(await this.skillRepo.save(existing));
+    }
+
+    return { submitted: updated.length, skills: updated };
+  }
+
+  async toggleMyVerifiedSkill(
+    orgId: string,
+    userId: string,
+    rawSkillCode: string,
+    isActive: boolean,
+  ) {
+    const membership = await this.getApprovedMembershipForUser(orgId, userId);
+    const skillCode = rawSkillCode.trim().toUpperCase();
+    const skill = await this.skillRepo.findOne({
+      where: { organizationId: orgId, membershipId: membership.id, skillCode },
+    });
+    if (!skill || skill.status !== SkillVerificationStatus.VERIFIED) {
+      throw new NotFoundException('Only verified skills can be toggled active or paused');
+    }
+    skill.isActive = isActive;
+    await this.skillRepo.save(skill);
+    return { skillCode, status: skill.status, isActive: skill.isActive };
+  }
+
+  async listPendingSkillRequests(orgId: string) {
+    const rows: {
+      id: string;
+      membership_id: string;
+      skill_code: string;
+      verification_notes: string | null;
+      updated_at: string;
+      membership_number: string | null;
+      full_name: string | null;
+    }[] = await this.dataSource.query(
+      `SELECT vs.id, vs.membership_id, vs.skill_code, vs.verification_notes, vs.updated_at,
+              om.membership_number, u.full_name
+       FROM volunteer_skills vs
+       JOIN organization_memberships om ON om.id = vs.membership_id
+       JOIN users u ON u.id = om.user_id
+       WHERE vs.organization_id = $1 AND vs.status = $2 AND om.status = 'APPROVED'
+       ORDER BY vs.updated_at ASC
+       LIMIT 100`,
+      [orgId, SkillVerificationStatus.PENDING_VERIFICATION],
+    );
+    return rows.map((r) => ({
+      id: r.id,
+      membershipId: r.membership_id,
+      volunteerName: r.full_name?.trim() || 'Member',
+      membershipNumber: r.membership_number,
+      skillCode: r.skill_code,
+      skillLabel: this.skillLabelFromCode(r.skill_code),
+      note: r.verification_notes,
+      submittedAt: r.updated_at,
+    }));
+  }
+
+  async listSkilledVolunteers(
+    orgId: string,
+    userId: string,
+    serviceCatalogId?: string,
+    skillCode?: string,
+  ) {
+    const targetCodes: string[] = [];
+    if (skillCode?.trim()) {
+      targetCodes.push(skillCode.trim().toUpperCase());
+    }
+    if (serviceCatalogId?.trim()) {
+      const [svc] = await this.dataSource.query(
+        `SELECT gs.code, gs.required_skill_codes
+         FROM organization_service_catalog osc
+         JOIN global_service_definitions gs ON gs.id = osc.global_service_id
+         WHERE osc.organization_id = $1 AND (osc.id = $2::uuid OR gs.id = $2::uuid)
+         LIMIT 1`,
+        [orgId, serviceCatalogId.trim()],
+      );
+      if (svc) {
+        const reqCodes = Array.isArray(svc.required_skill_codes) ? svc.required_skill_codes : [];
+        if (reqCodes.length > 0) {
+          for (const c of reqCodes) targetCodes.push(String(c).trim().toUpperCase());
+        } else if (svc.code) {
+          targetCodes.push(String(svc.code).trim().toUpperCase());
+        }
+      }
+    }
+    const uniqueTargets = [...new Set(targetCodes.filter(Boolean))];
+
+    const rows: {
+      membership_id: string;
+      display_name: string;
+      ward_name: string | null;
+      is_available_immediate: boolean | null;
+      verified_skills: string[];
+      matched_count: number;
+    }[] = await this.dataSource.query(
+      `SELECT om.id AS membership_id,
+              COALESCE(NULLIF(trim(u.full_name), ''), 'Community Volunteer') AS display_name,
+              w.name AS ward_name,
+              va.is_available_immediate,
+              COALESCE(ARRAY_AGG(DISTINCT vs.skill_code) FILTER (WHERE vs.status = 'VERIFIED' AND vs.is_active = true), '{}') AS verified_skills,
+              COUNT(DISTINCT vs.skill_code) FILTER (
+                WHERE vs.status = 'VERIFIED' AND vs.is_active = true
+                  AND ($3::text[] = '{}'::text[] OR vs.skill_code = ANY($3::text[]))
+              )::int AS matched_count
+       FROM organization_memberships om
+       JOIN users u ON u.id = om.user_id
+       JOIN membership_role_grants g ON g.membership_id = om.id AND g.role = 'VOLUNTEER' AND g.status = 'ACTIVE'
+       LEFT JOIN wards w ON w.id = om.ward_id
+       LEFT JOIN volunteer_availability va ON va.membership_id = om.id
+       LEFT JOIN volunteer_skills vs ON vs.membership_id = om.id AND vs.organization_id = om.organization_id
+       WHERE om.organization_id = $1
+         AND om.status = 'APPROVED'
+         AND u.status = 'ACTIVE'
+         AND u.id <> $2
+         AND NOT EXISTS (
+           SELECT 1 FROM global_account_restrictions r WHERE r.user_id = u.id AND r.status = 'ACTIVE'
+         )
+       GROUP BY om.id, u.full_name, w.name, va.is_available_immediate
+       ORDER BY matched_count DESC, COALESCE(va.is_available_immediate, false) DESC, array_length(COALESCE(ARRAY_AGG(DISTINCT vs.skill_code) FILTER (WHERE vs.status = 'VERIFIED' AND vs.is_active = true), '{}'), 1) DESC NULLS LAST
+       LIMIT 30`,
+      [orgId, userId, uniqueTargets],
+    );
+
+    return rows.map((r) => ({
+      membershipId: r.membership_id,
+      displayName: r.display_name,
+      wardName: r.ward_name,
+      isAvailableNow: r.is_available_immediate === true,
+      hasMatchingVerifiedSkill: uniqueTargets.length > 0 && r.matched_count > 0,
+      verifiedSkills: (r.verified_skills ?? []).map((code) => ({
+        skillCode: code,
+        label: this.skillLabelFromCode(code),
+      })),
+    }));
+  }
+
   async verifySkill(
     orgId: string,
     dto: VerifyVolunteerSkillDto,
@@ -966,9 +1219,13 @@ export class MatchingService {
       const maxTravelRadius = Number(availability?.maxTravelRadiusKm ?? 5.0);
 
       // Permitted geography check:
-      // Candidate qualifies if same ward, or assigned operational zone,
+      // Candidate qualifies if preferred by member, same ward, or assigned operational zone,
       // OR distance is within both search radius and volunteer's travel radius.
+      const isPreferredVolunteer =
+        !!request.preferredVolunteerMembershipId &&
+        member.id === request.preferredVolunteerMembershipId;
       const isGeographicallyEligible =
+        isPreferredVolunteer ||
         isSameWard ||
         isInAssignedOperationalZone ||
         (distanceKm !== null && distanceKm <= searchRadiusKm && distanceKm <= maxTravelRadius) ||
@@ -1004,6 +1261,16 @@ export class MatchingService {
       locationWardNumber: request.locationWardNumber,
       searchRadiusKm,
     });
+
+    if (request.preferredVolunteerMembershipId) {
+      const preferredIdx = rankedCandidates.findIndex(
+        (c) => c.profile.membershipId === request.preferredVolunteerMembershipId,
+      );
+      if (preferredIdx > 0) {
+        const [preferred] = rankedCandidates.splice(preferredIdx, 1);
+        if (preferred) rankedCandidates.unshift(preferred);
+      }
+    }
 
     const maxOffers = request.preferredVolunteers * this.matchingConfig.getMaxOffersPerSlot();
     const selectedCandidates = rankedCandidates.slice(0, maxOffers);

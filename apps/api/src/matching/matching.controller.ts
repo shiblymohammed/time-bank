@@ -3,6 +3,7 @@ import {
   Get,
   Post,
   Put,
+  Patch,
   Delete,
   Param,
   Body,
@@ -173,6 +174,74 @@ export class MatchingController {
   }
 
   // ─── Volunteer Skills ───────────────────────────────────────────────────────
+  @Get('volunteers/me/skills')
+  @UseGuards(AuthGuard, OrganizationAccessGuard)
+  @ApiOperation({ summary: 'List all available catalogue skills with the signed-in volunteer’s verification status' })
+  async getMySkills(
+    @Param('id', ParseUUIDPipe) organizationId: string,
+    @CurrentUserId() userId: string,
+  ) {
+    return this.matchingService.getMySkillsCatalogue(organizationId, userId);
+  }
+
+  @Post('volunteers/me/skills/submit')
+  @UseGuards(AuthGuard, OrganizationAccessGuard)
+  @ApiOperation({ summary: 'Submit unverified skills for coordinator verification (never self-verifies)' })
+  async submitMySkills(
+    @Param('id', ParseUUIDPipe) organizationId: string,
+    @Body() body: { skillCodes?: string[]; note?: string },
+    @CurrentUserId() userId: string,
+  ) {
+    return this.matchingService.submitMySkills(
+      organizationId,
+      userId,
+      Array.isArray(body?.skillCodes) ? body.skillCodes : [],
+      typeof body?.note === 'string' ? body.note : undefined,
+    );
+  }
+
+  @Patch('volunteers/me/skills/:skillCode')
+  @UseGuards(AuthGuard, OrganizationAccessGuard)
+  @ApiOperation({ summary: 'Toggle whether a verified skill is actively offered by the volunteer' })
+  async toggleMyVerifiedSkill(
+    @Param('id', ParseUUIDPipe) organizationId: string,
+    @Param('skillCode') skillCode: string,
+    @Body() body: { isActive?: boolean },
+    @CurrentUserId() userId: string,
+  ) {
+    return this.matchingService.toggleMyVerifiedSkill(
+      organizationId,
+      userId,
+      skillCode,
+      body?.isActive !== false,
+    );
+  }
+
+  @Get('volunteers/skills/pending')
+  @UseGuards(AuthGuard, OrganizationAccessGuard, RolesGuard)
+  @Roles(UserRole.COORDINATOR, UserRole.MUNICIPALITY_ADMIN, UserRole.SUPER_ADMIN)
+  @ApiOperation({ summary: 'List volunteer skill submissions awaiting coordinator verification' })
+  async listPendingSkillRequests(@Param('id', ParseUUIDPipe) organizationId: string) {
+    return this.matchingService.listPendingSkillRequests(organizationId);
+  }
+
+  @Get('volunteers/skilled')
+  @UseGuards(AuthGuard, OrganizationAccessGuard)
+  @ApiOperation({ summary: 'Privacy-safe list of active verified volunteers for a skill or service' })
+  async listSkilledVolunteers(
+    @Param('id', ParseUUIDPipe) organizationId: string,
+    @CurrentUserId() userId: string,
+    @Query('serviceCatalogId') serviceCatalogId?: string,
+    @Query('skillCode') skillCode?: string,
+  ) {
+    return this.matchingService.listSkilledVolunteers(
+      organizationId,
+      userId,
+      serviceCatalogId,
+      skillCode,
+    );
+  }
+
   @Post('volunteers/skills/verify')
   @UseGuards(AuthGuard, OrganizationAccessGuard, RolesGuard)
   @Roles(UserRole.COORDINATOR, UserRole.MUNICIPALITY_ADMIN, UserRole.SUPER_ADMIN)

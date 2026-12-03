@@ -35,9 +35,13 @@ export async function api<T>(
 export const backend = <T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal) =>
   api<T>('/api/backend' + path, method, body, signal);
 /** Sends an authenticated multipart form through the same-origin API gateway. */
-export async function backendFormData<T>(path: string, body: FormData): Promise<T> {
+export async function backendFormData<T>(
+  path: string,
+  body: FormData,
+  method: 'POST' | 'PUT' = 'POST',
+): Promise<T> {
   const response = await fetch('/api/backend' + path, {
-    method: 'POST',
+    method,
     credentials: 'same-origin',
     cache: 'no-store',
     body,
