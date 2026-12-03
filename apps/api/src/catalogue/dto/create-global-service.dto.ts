@@ -22,7 +22,7 @@ export class CreateGlobalServiceDefinitionDto {
   publishOrganizationIds?: string[];
 
   @ApiProperty({ description: 'UUID of parent ServiceCategory' })
-  @IsUUID()
+  @IsUUID('all')
   @IsNotEmpty()
   categoryId!: string;
 

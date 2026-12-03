@@ -12,7 +12,7 @@ import {
 
 export class CreateOrgProposalDto {
   @ApiProperty({ description: 'Category UUID for proposal' })
-  @IsUUID()
+  @IsUUID('all')
   @IsNotEmpty()
   categoryId!: string;
 

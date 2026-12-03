@@ -14,7 +14,7 @@ export class ReviewOrgProposalDto {
   rejectionReason?: string;
 
   @ApiPropertyOptional({ description: 'Resulting global service definition ID if approved' })
-  @IsUUID()
+  @IsUUID('all')
   @IsOptional()
   resultingGlobalServiceId?: string;
 }

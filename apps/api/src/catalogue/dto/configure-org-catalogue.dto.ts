@@ -12,7 +12,7 @@ import {
 
 export class ConfigureOrgCatalogueDto {
   @ApiProperty({ description: 'UUID of the GlobalServiceDefinition' })
-  @IsUUID()
+  @IsUUID('all')
   @IsNotEmpty()
   globalServiceId!: string;
 
