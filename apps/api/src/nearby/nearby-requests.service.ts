@@ -54,7 +54,7 @@ export class NearbyRequestsService {
     };
   }
 
-  private voiceTableReady?: Promise<void>;
+  private voiceTableReady: Promise<void> | undefined;
 
   private ensureVoiceNotesTable(): Promise<void> {
     if (!this.voiceTableReady) {
@@ -69,7 +69,11 @@ export class NearbyRequestsService {
             created_at timestamptz NOT NULL DEFAULT now()
           )
         `)
-        .then(() => undefined);
+        .then(() => undefined)
+        .catch((error) => {
+          this.voiceTableReady = undefined;
+          throw error;
+        });
     }
     return this.voiceTableReady;
   }

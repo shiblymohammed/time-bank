@@ -775,6 +775,24 @@ export class MatchingService {
         )
       : [];
     const creditsByAssignment = new Map(earnings.map((row) => [row.assignment_id, Number(row.credits)]));
+    const requestIds = [...new Set(assignments.map((a) => a.serviceRequestId).filter(Boolean))];
+    let voiceRows: { request_id: string; duration_seconds: number }[] = [];
+    if (requestIds.length) {
+      try {
+        const rows = await this.dataSource.query(
+          `SELECT request_id, duration_seconds
+           FROM service_request_voice_notes
+           WHERE request_id = ANY($1::uuid[])`,
+          [requestIds],
+        );
+        if (Array.isArray(rows)) voiceRows = rows;
+      } catch {
+        voiceRows = [];
+      }
+    }
+    const voiceByRequest = new Map(
+      voiceRows.map((row) => [row.request_id, Number(row.duration_seconds ?? 0)]),
+    );
     return assignments.map((assignment) => ({
       id: assignment.id,
       organizationId: assignment.organizationId,
@@ -844,6 +862,8 @@ export class MatchingService {
                 }
               : null,
             locationWardNumber: assignment.serviceRequest.locationWardNumber,
+            hasVoiceNote: voiceByRequest.has(assignment.serviceRequest.id),
+            voiceNoteDurationSeconds: voiceByRequest.get(assignment.serviceRequest.id) ?? 0,
           }
         : null,
     }));

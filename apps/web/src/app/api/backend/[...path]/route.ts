@@ -112,11 +112,12 @@ const allowed = (method: string, resource: string) =>
       (methods === '*' || methods.split(' ').includes(method)) && pattern.test(resource),
   );
 const FILE_DOWNLOADS =
-  /(?:\/reports(?:\/sponsor\/[a-f0-9-]+)?\/download|\/loyalty\/achievements\/[a-f0-9-]+\/certificate|\/loyalty\/shops\/[a-f0-9-]+\/photo|\/catalogue\/global\/[a-f0-9-]+\/photo|\/memberships\/documents\/[a-f0-9-]+\/file|\/community\/posts\/[a-f0-9-]+\/photo|\/community\/events\/[a-f0-9-]+\/photo|\/requests\/[a-f0-9-]+\/member-photo|\/instant-help\/[a-f0-9-]+\/(?:photos\/[a-f0-9-]+|voice))$/i;
+  /(?:\/reports(?:\/sponsor\/[a-f0-9-]+)?\/download|\/loyalty\/achievements\/[a-f0-9-]+\/certificate|\/loyalty\/shops\/[a-f0-9-]+\/photo|\/catalogue\/global\/[a-f0-9-]+\/photo|\/memberships\/documents\/[a-f0-9-]+\/file|\/community\/posts\/[a-f0-9-]+\/photo|\/community\/events\/[a-f0-9-]+\/photo|\/requests\/[a-f0-9-]+\/(?:member-photo|photo|voice-note)|\/instant-help\/[a-f0-9-]+\/(?:photos\/[a-f0-9-]+|voice))$/i;
 const POST_PHOTO = new RegExp(`^${ORG}/community/(?:posts|events)/${ID}/photo$`, 'i');
 const SHOP_PHOTO = new RegExp(`^${ORG}/loyalty/shops/${ID}/photo$`, 'i');
 const SERVICE_PHOTO = /^\/catalogue\/global\/[a-f0-9-]+\/photo$/i;
-const REQUEST_MEMBER_PHOTO = new RegExp(`^${ORG}/requests/${ID}/member-photo$`, 'i');
+const REQUEST_PHOTO = new RegExp(`^${ORG}/requests/${ID}/(?:member-photo|photo)$`, 'i');
+const REQUEST_VOICE = new RegExp(`^${ORG}/requests/${ID}/voice-note$`, 'i');
 const INSTANT_PHOTO = new RegExp(`^${ORG}/instant-help/${ID}/photos/${ID}$`, 'i');
 const INSTANT_VOICE = new RegExp(`^${ORG}/instant-help/${ID}/voice$`, 'i');
 async function proxy(request: NextRequest, context: Context) {
@@ -140,13 +141,13 @@ async function proxy(request: NextRequest, context: Context) {
         SHOP_PHOTO.test(resource) ||
         SERVICE_PHOTO.test(resource) ||
         INSTANT_PHOTO.test(resource) ||
-        REQUEST_MEMBER_PHOTO.test(resource)
+        REQUEST_PHOTO.test(resource)
       ) {
         if (content.contentType !== 'image/jpeg')
           throw new GatewayError('Unexpected photo type', 502);
         return respondFile({ ...content, disposition: 'inline' }, file.renewed);
       }
-      if (INSTANT_VOICE.test(resource)) {
+      if (INSTANT_VOICE.test(resource) || REQUEST_VOICE.test(resource)) {
         if (content.contentType !== 'audio/wav')
           throw new GatewayError('Unexpected voice note type', 502);
         return respondFile({ ...content, disposition: 'inline' }, file.renewed);

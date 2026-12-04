@@ -1,10 +1,13 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsEnum, IsNotEmpty, IsOptional, IsString, IsUUID } from 'class-validator';
+import { IsEnum, IsNotEmpty, IsOptional, IsString, Matches } from 'class-validator';
 import { SkillVerificationStatus } from '@ktb/shared-types';
+
+const PG_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export class VerifyVolunteerSkillDto {
   @ApiProperty({ description: 'Organization membership UUID of volunteer' })
-  @IsUUID()
+  @IsString()
+  @Matches(PG_UUID, { message: '$property must be a UUID' })
   @IsNotEmpty()
   membershipId!: string;
 
@@ -24,7 +27,8 @@ export class VerifyVolunteerSkillDto {
   verificationNotes?: string;
 
   @ApiPropertyOptional({ description: 'Optional verification document UUID' })
-  @IsUUID()
+  @IsString()
+  @Matches(PG_UUID, { message: '$property must be a UUID' })
   @IsOptional()
   documentId?: string;
 }

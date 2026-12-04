@@ -2,9 +2,9 @@ import {
   Equals,
   IsBoolean,
   IsIn,
-  IsUUID,
   IsOptional,
   IsString,
+  Matches,
   MaxLength,
   IsInt,
   Min,
@@ -13,9 +13,12 @@ import {
 import { Type } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
 
+const PG_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export class NearbyAvailabilityDto {
   @ApiProperty()
-  @IsUUID()
+  @IsString()
+  @Matches(PG_UUID, { message: '$property must be a UUID' })
   areaId!: string;
 
   @ApiProperty({ enum: [15, 30, 60, 120] })
@@ -39,7 +42,10 @@ export class NearbyAreaVisibilityDto {
 export class NearbyRequestsQueryDto {
   @IsOptional() @IsString() @MaxLength(100) q?: string;
   @IsOptional() @IsString() @MaxLength(20) ward?: string;
-  @IsOptional() @IsUUID() category?: string;
+  @IsOptional()
+  @IsString()
+  @Matches(PG_UUID, { message: '$property must be a UUID' })
+  category?: string;
   @IsOptional() @IsIn(['week', 'today']) when?: 'week' | 'today';
   @IsOptional() @IsIn(['soonest', 'newest']) sort?: 'soonest' | 'newest';
   @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(10000) offset?: number;

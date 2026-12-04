@@ -143,9 +143,12 @@ export class RequestsService {
     return photo.jpeg;
   }
 
-  private voiceTableReady?: Promise<void>;
+  private voiceTableReady: Promise<void> | undefined;
 
   private ensureVoiceNotesTable(): Promise<void> {
+    if (typeof this.requestRepo.manager?.query !== 'function') {
+      return Promise.resolve();
+    }
     if (!this.voiceTableReady) {
       this.voiceTableReady = this.requestRepo.manager
         .query(`
@@ -158,7 +161,11 @@ export class RequestsService {
             created_at timestamptz NOT NULL DEFAULT now()
           )
         `)
-        .then(() => undefined);
+        .then(() => undefined)
+        .catch((error) => {
+          this.voiceTableReady = undefined;
+          throw error;
+        });
     }
     return this.voiceTableReady;
   }
@@ -678,7 +685,7 @@ export class RequestsService {
     callingUserId?: string,
     membershipContext?: EvaluatedMembershipContext,
     ipAddress?: string,
-  ): Promise<ServiceRequestView> {
+  ): Promise<ServiceRequestView & { hasVoiceNote: boolean; voiceNoteDurationSeconds: number }> {
     const request = await this.requestRepo.findOne({
       where: { id: requestId, organizationId: orgId },
       relations: [
@@ -740,7 +747,20 @@ export class RequestsService {
         ipAddress: ipAddress ?? null,
       });
     }
-    return toRequestView(request, isCoordOrAdmin);
+    await this.ensureVoiceNotesTable();
+    let voiceRow: { duration_seconds: number } | undefined;
+    if (typeof this.requestRepo.manager?.query === 'function') {
+      const rows = await this.requestRepo.manager.query(
+        'SELECT duration_seconds FROM service_request_voice_notes WHERE request_id = $1 LIMIT 1',
+        [request.id],
+      );
+      if (Array.isArray(rows)) voiceRow = rows[0];
+    }
+    return {
+      ...toRequestView(request, isCoordOrAdmin),
+      hasVoiceNote: Boolean(voiceRow),
+      voiceNoteDurationSeconds: Number(voiceRow?.duration_seconds ?? 0),
+    };
   }
 
   // ─── Cancel Request (D#29, D#62, FR-SVC-04) ─────────────────────────────────
