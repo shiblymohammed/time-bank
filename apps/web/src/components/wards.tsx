@@ -96,11 +96,13 @@ export function WardsPanel({
   revision: number;
   pending: boolean;
   openAction: (action: Action) => void;
-  onClose: () => void;
+  onClose?: () => void;
   onExpired: () => void;
 }) {
   const [wards, setWards] = useState<Ward[] | null>(null);
   const [error, setError] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'INACTIVE'>('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
   const base = `/organizations/${organizationId}/wards`;
 
   useEffect(() => {
@@ -153,76 +155,212 @@ export function WardsPanel({
       successMessage: () => 'Ward saved.',
     });
 
+  const allWards = wards ?? [];
+  const activeCount = allWards.filter((w) => w.status === 'ACTIVE').length;
+  const inactiveCount = allWards.filter((w) => w.status !== 'ACTIVE').length;
+  const q = searchQuery.trim().toLowerCase();
+  const filteredWards = allWards.filter((w) => {
+    if (statusFilter !== 'ALL' && w.status !== statusFilter) return false;
+    if (!q) return true;
+    return (
+      w.wardNumber.toLowerCase().includes(q) ||
+      w.name.toLowerCase().includes(q) ||
+      w.representativeName.toLowerCase().includes(q) ||
+      (w.representativePhone ?? '').toLowerCase().includes(q) ||
+      (w.officeAddress ?? '').toLowerCase().includes(q)
+    );
+  });
+
   return (
-    <section className="glass-panel wards-panel" aria-label={`Wards of ${organizationName}`}>
-      <div className="section-heading wards-heading">
-        <div>
-          <span className="wards-kicker">LOCAL ADMINISTRATION</span>
-          <h3>Wards in {organizationName}</h3>
-          <p className="help-text">
-            Members see the ward, its councillor or ward member and the office address. The phone
-            number is for staff only.
-          </p>
+    <section className="wz-panel" aria-label={`Wards of ${organizationName}`}>
+      {/* Flush 3-Stat Hairline Strip */}
+      <div className="pw-stat-strip wz-stat-strip-3" role="region" aria-label="Ward summary">
+        <button
+          type="button"
+          className={`pw-stat-cell ${statusFilter === 'ALL' ? 'is-selected' : ''}`}
+          onClick={() => setStatusFilter('ALL')}
+        >
+          <span className="pw-stat-label">Total wards</span>
+          <strong className="pw-stat-value">{allWards.length.toLocaleString('en-IN')}</strong>
+        </button>
+        <button
+          type="button"
+          className={`pw-stat-cell is-emerald ${statusFilter === 'ACTIVE' ? 'is-selected' : ''}`}
+          onClick={() => setStatusFilter(statusFilter === 'ACTIVE' ? 'ALL' : 'ACTIVE')}
+        >
+          <span className="pw-stat-label">Active wards</span>
+          <strong className="pw-stat-value">{activeCount.toLocaleString('en-IN')}</strong>
+        </button>
+        <button
+          type="button"
+          className={`pw-stat-cell is-amber ${statusFilter === 'INACTIVE' ? 'is-selected' : ''}`}
+          onClick={() => setStatusFilter(statusFilter === 'INACTIVE' ? 'ALL' : 'INACTIVE')}
+        >
+          <span className="pw-stat-label">Inactive wards</span>
+          <strong className="pw-stat-value">{inactiveCount.toLocaleString('en-IN')}</strong>
+        </button>
+      </div>
+
+      {/* Single-Row Filter & Action Toolbar */}
+      <div className="pw-filter-bar">
+        <div className="pw-status-pills" role="group" aria-label="Filter wards by status">
+          {(
+            [
+              { value: 'ALL', label: 'All' },
+              { value: 'ACTIVE', label: 'Active' },
+              { value: 'INACTIVE', label: 'Inactive' },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.value}
+              type="button"
+              className="pw-pill-btn"
+              aria-pressed={statusFilter === item.value}
+              onClick={() => setStatusFilter(item.value)}
+            >
+              {item.label}
+            </button>
+          ))}
         </div>
-        <div className="action-row">
+
+        <div className="pw-filter-right">
+          <label className="pw-search-wrap">
+            <Icon name="search" size={14} />
+            <input
+              type="search"
+              placeholder="Search ward #, name, councillor…"
+              aria-label="Search wards"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                className="pw-clear-x"
+                aria-label="Clear search"
+                onClick={() => setSearchQuery('')}
+              >
+                <Icon name="close" size={13} />
+              </button>
+            )}
+          </label>
+          <span className="pw-count-meta">
+            {filteredWards.length} of {allWards.length}
+          </span>
           {canEdit && (
-            <button className="btn btn-primary" disabled={pending} onClick={add}>
-              Add ward
+            <button type="button" className="btn btn-primary btn-sm" disabled={pending} onClick={add}>
+              <Icon name="plus" size={14} /> Add ward
             </button>
           )}
-          <button className="btn btn-secondary" onClick={onClose}>
-            Close
-          </button>
+          {onClose && (
+            <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>
+              Close
+            </button>
+          )}
         </div>
       </div>
-      {error && <p className="error-message">{error}</p>}
-      {!wards && !error && (
-        <div className="wards-loading" role="status">Loading ward details…</div>
-      )}
-      {wards && wards.length === 0 && (
-        <div className="wards-empty">
-          <span className="wards-empty-icon"><Icon name="organizations" /></span>
-          <div>
-            <strong>No wards have been added</strong>
-            <p>Members can join without choosing a ward until you add one.</p>
-          </div>
-          {canEdit && <button className="btn btn-primary" disabled={pending} onClick={add}>Add the first ward</button>}
+
+      {error && (
+        <div className="wz-inline-msg">
+          <p className="error-message" role="alert" style={{ margin: 0 }}>{error}</p>
         </div>
       )}
-      {wards && wards.length > 0 && (
-        <div className="wards-grid">
-          {wards.map((ward) => (
-            <article className={`ward-card ${ward.status === 'ACTIVE' ? 'is-active' : 'is-inactive'}`} key={ward.id}>
-              <div className="ward-card-top">
-                <div className="ward-identity">
-                  <span className="ward-number">{ward.wardNumber}</span>
-                  <div>
-                    <h4>{ward.name}</h4>
-                    <span className="ward-caption">Ward {ward.wardNumber}</span>
-                  </div>
-                </div>
-                <span className={`ward-status ${ward.status === 'ACTIVE' ? 'active' : 'inactive'}`}>
-                  <i aria-hidden="true" />{ward.status === 'ACTIVE' ? 'Active' : 'Inactive'}
-                </span>
-              </div>
-              <div className="ward-detail-row">
-                <span className="ward-detail-icon"><Icon name="users" /></span>
-                <div><small>Ward representative</small><strong>{ward.representativeName}</strong><span>{TITLE[ward.representativeTitle]}{ward.representativePhone ? ` · ${ward.representativePhone}` : ''}</span></div>
-              </div>
-              <div className="ward-detail-row">
-                <span className="ward-detail-icon"><Icon name="organizations" /></span>
-                <div><small>Office address</small><strong>{ward.officeAddress || 'Not provided'}</strong></div>
-              </div>
-              {canEdit && (
-                <div className="ward-card-actions">
-                  <button className="btn ward-edit-button" disabled={pending} onClick={() => edit(ward)}>Edit details</button>
-                  <button className={`btn ${ward.status === 'ACTIVE' ? 'ward-disable-button' : 'ward-enable-button'}`} disabled={pending} onClick={() => toggle(ward)}>
-                    {ward.status === 'ACTIVE' ? 'Deactivate' : 'Activate'}
-                  </button>
-                </div>
-              )}
-            </article>
-          ))}
+
+      {!wards && !error ? (
+        <div className="wz-empty-box" role="status">Loading ward directory…</div>
+      ) : allWards.length === 0 ? (
+        <div className="wz-empty-box">
+          <strong>No wards added in {organizationName} yet</strong>
+          <p>Members choose their ward during onboarding to request a signed NOC.</p>
+          {canEdit && (
+            <button type="button" className="btn btn-primary btn-sm" disabled={pending} onClick={add}>
+              <Icon name="plus" size={14} /> Add the first ward
+            </button>
+          )}
+        </div>
+      ) : filteredWards.length === 0 ? (
+        <div className="wz-empty-box">
+          <strong>No wards match your filter</strong>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => {
+              setStatusFilter('ALL');
+              setSearchQuery('');
+            }}
+          >
+            Reset filters
+          </button>
+        </div>
+      ) : (
+        <div className="pw-table-wrap">
+          <table className="pw-table">
+            <thead>
+              <tr>
+                <th>Ward</th>
+                <th>Representative (NOC Signatory)</th>
+                <th>Office Address</th>
+                <th>Status</th>
+                {canEdit && <th style={{ textAlign: 'right' }}>Actions</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {filteredWards.map((ward) => (
+                <tr key={ward.id} className="pw-row">
+                  <td>
+                    <div className="wz-ward-cell">
+                      <span className="wz-ward-num">#{ward.wardNumber}</span>
+                      <div className="wz-cell-stack">
+                        <strong>{ward.name}</strong>
+                        <span className="wz-cell-sub">Ward {ward.wardNumber}</span>
+                      </div>
+                    </div>
+                  </td>
+                  <td>
+                    <div className="wz-cell-stack">
+                      <strong>{ward.representativeName}</strong>
+                      <span className="wz-cell-sub">
+                        {TITLE[ward.representativeTitle]}
+                        {ward.representativePhone ? ` · ${ward.representativePhone}` : ''}
+                      </span>
+                    </div>
+                  </td>
+                  <td>
+                    <span className="wz-address-cell">
+                      {ward.officeAddress || 'Not provided'}
+                    </span>
+                  </td>
+                  <td>
+                    <span className={`sc-status-pill ${ward.status === 'ACTIVE' ? 'is-active' : 'is-inactive'}`}>
+                      <i aria-hidden="true" /> {ward.status === 'ACTIVE' ? 'Active' : 'Inactive'}
+                    </span>
+                  </td>
+                  {canEdit && (
+                    <td style={{ textAlign: 'right' }}>
+                      <div className="wz-row-actions">
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={pending}
+                          onClick={() => edit(ward)}
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          className={`btn btn-sm ${ward.status === 'ACTIVE' ? 'btn-danger' : 'btn-primary'}`}
+                          disabled={pending}
+                          onClick={() => toggle(ward)}
+                        >
+                          {ward.status === 'ACTIVE' ? 'Deactivate' : 'Activate'}
+                        </button>
+                      </div>
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
     </section>

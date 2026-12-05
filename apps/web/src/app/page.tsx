@@ -12,7 +12,9 @@ import { RestrictionCases, useWaitingRestrictions } from '@/components/restricti
 import { Closures, useWaitingClosures } from '@/components/closures';
 import type { ActivityPoint } from '@/components/dashboard-charts';
 import { Loyalty } from '@/components/loyalty';
-import { PhoneRecoveries, useWaitingRecoveries } from '@/components/phone-recoveries';
+import { phoneChangeAction, PhoneRecoveries, useWaitingRecoveries } from '@/components/phone-recoveries';
+import { usePendingSkillReviews } from '@/components/service-operations';
+import { MemberSkillsDrawerPanel } from '@/components/member-skills-drawer-panel';
 import { ApiManagement } from '@/components/api-management';
 import {
   NOC_STATUS,
@@ -22,21 +24,27 @@ import {
   type Noc,
   type Ward,
 } from '@/components/wards';
+import { WardsZonesExplorer } from '@/components/wards-zones-explorer';
 import { AdminLoading, AdminSessionLoading } from '@/components/admin-loading';
 import { AdminLoginAlert, AdminLoginButton, AdminSignInLayout } from '@/components/admin-sign-in-layout';
 import { AdminPageSearch, AdminProfileDropdown, AdminThemeButton, useAdminTheme } from '@/components/admin-toolbar';
 import { BrandMark, Icon, type IconName } from '@/components/icons';
 import { api, ApiError, backend } from '@/lib/api';
 import { firebaseMessage, sendPhoneCode, type FirebaseWebConfig } from '@/lib/firebase-phone';
+import {
+  SUBTAB_LABELS,
+  WORKSPACES,
+  WORKSPACE_GROUPS,
+  workspaceForTab,
+  type AdminTabId,
+  type WorkspaceId,
+} from '@/lib/admin-workspaces';
 
 const Reports = dynamic(() => import('@/components/reports').then((module) => module.Reports), {
   loading: () => <AdminLoading>Loading section…</AdminLoading>,
 });
 const ActivityTrend = dynamic(() => import('@/components/dashboard-charts').then((module) => module.ActivityTrend), {
   loading: () => <AdminLoading>Loading section.</AdminLoading>,
-});
-const CommunitySnapshot = dynamic(() => import('@/components/dashboard-charts').then((module) => module.CommunitySnapshot), {
-  loading: () => <AdminLoading>Loading section…</AdminLoading>,
 });
 const CoordinatorRequests = dynamic(() => import('@/components/coordinator-requests').then((module) => module.CoordinatorRequests), {
   loading: () => <AdminLoading>Loading section…</AdminLoading>,
@@ -51,25 +59,7 @@ const TimeCredits = dynamic(() => import('@/components/time-credits').then((modu
   loading: () => <AdminLoading>Loading section…</AdminLoading>,
 });
 
-type Tab =
-  | 'overview'
-  | 'attention'
-  | 'organizations'
-  | 'memberships'
-  | 'instant-help'
-  | 'requests'
-  | 'community'
-  | 'safety'
-  | 'complaints'
-  | 'catalogue'
-  | 'operations'
-  | 'credits'
-  | 'restrictions'
-  | 'closures'
-  | 'reports'
-  | 'loyalty'
-  | 'phone-recoveries'
-  | 'audit';
+type Tab = AdminTabId;
 type Grant = { id: string; role: string; status: string };
 type Membership = {
   id: string;
@@ -80,6 +70,7 @@ type Membership = {
   user?: {
     phoneE164: string;
     fullName?: string | null;
+    profilePhotoId?: string | null;
     verifiedIdentity?: {
       verificationStatus: string;
       verifiedAt?: string | null;
@@ -114,6 +105,53 @@ const phone = (value?: string) =>
   value && /^\+91\d{10}$/.test(value) ? `+91 ${value.slice(3, 8)} ${value.slice(8)}` : value;
 const listed = (values: string[] = []) =>
   values.length ? values.map((value) => label(value)).join(', ') : 'Not given';
+
+function MemberAvatar({
+  organizationId,
+  membershipId,
+  photoVersion,
+  name,
+  tone,
+  size = 'row',
+}: {
+  organizationId: string;
+  membershipId: string;
+  photoVersion?: string | null | undefined;
+  name: string;
+  tone: 'approved' | 'pending' | 'muted';
+  size?: 'row' | 'modal';
+}) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [membershipId, photoVersion]);
+  const initial = (name.trim()[0] ?? 'M').toUpperCase();
+  const baseClass =
+    size === 'modal'
+      ? 'pw-modal-avatar ob-avatar-shell'
+      : `ob-avatar ob-avatar-shell is-${tone}`;
+
+  if (photoVersion && !failed && organizationId !== 'GLOBAL') {
+    return (
+      <span className={baseClass}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={`/api/backend/organizations/${organizationId}/memberships/${membershipId}/photo?v=${encodeURIComponent(photoVersion)}`}
+          alt={name}
+          className="ob-avatar-img"
+          loading="lazy"
+          onError={() => setFailed(true)}
+        />
+      </span>
+    );
+  }
+
+  return (
+    <span className={baseClass} aria-hidden="true">
+      {initial}
+    </span>
+  );
+}
 type Profile = {
   id: string;
   phoneE164: string;
@@ -237,8 +275,22 @@ const PAGES: {
     text: 'Memberships',
     icon: 'memberships',
     group: 'People & organizations',
-    description: 'Review membership applications and manage member access',
+    description: 'Review membership applications, NOCs, roles, and volunteer profiles',
     coordinatorDescription: 'Review applications and member eligibility for your municipality',
+  },
+  {
+    id: 'beneficiaries',
+    text: 'Beneficiaries & Caregivers',
+    icon: 'users',
+    group: 'People & organizations',
+    description: 'Manage beneficiary request limits and authorized caregiver access',
+  },
+  {
+    id: 'wards',
+    text: 'Wards & Zones',
+    icon: 'organizations',
+    group: 'People & organizations',
+    description: 'Manage municipality wards, NOC signatories, and operational zones',
   },
   { id: 'instant-help', text: 'Instant help', icon: 'lightning', group: 'Service delivery', description: 'Verify unplanned help and approve time credits' },
   {
@@ -343,7 +395,6 @@ const PAGES: {
   },
 ];
 const OPERATIONS = ['VOLUNTEER', 'BENEFICIARY', 'CAREGIVER', 'MERCHANT'];
-const NAV_GROUPS = ['', 'Service delivery', 'People & organizations', 'Safety & governance', 'Credits & reporting'];
 const STAFF = ['COORDINATOR', 'MUNICIPALITY_ADMIN', 'SUPER_ADMIN'];
 const approved = (profile: Profile) =>
   profile.memberships.filter((member) => member.status === 'APPROVED');
@@ -829,9 +880,11 @@ function ActionDialog({
     [busy, setBusy] = useState(false);
   const title = useRef<HTMLHeadingElement>(null);
   const inFlight = useRef(false);
+  const [confirmation, setConfirmation] = useState<Record<string, string> | null>(null);
+  const confirmationHeading = useRef<HTMLElement>(null);
   useEffect(() => {
-    title.current?.focus();
-  }, []);
+    (confirmation ? confirmationHeading : title).current?.focus();
+  }, [confirmation]);
   return (
     <div className="modal-backdrop">
       <section
@@ -849,18 +902,24 @@ function ActionDialog({
         {action.description && <p>{action.description}</p>}
         <form
           className="stack"
+          aria-busy={busy}
           onSubmit={async (event) => {
             event.preventDefault();
             if (inFlight.current) return;
-            inFlight.current = true;
             const values = Object.fromEntries(
               new FormData(event.currentTarget).entries(),
             ) as Record<string, string>;
+            if (action.confirmation && !confirmation) {
+              setConfirmation(values);
+              setError('');
+              return;
+            }
+            inFlight.current = true;
             setBusy(true);
             setPending(true);
             setError('');
             try {
-              const result = await action.submit(values);
+              const result = await action.submit(confirmation ?? values);
               onSaved(result);
             } catch (cause) {
               if (cause instanceof ApiError && cause.status === 401) onExpired();
@@ -874,7 +933,7 @@ function ActionDialog({
             }
           }}
         >
-          <fieldset disabled={busy} className="stack">
+          <fieldset disabled={busy} className="stack" style={confirmation ? { display: 'none' } : undefined}>
             {action.fields.map((field) => (
               <label key={field.key}>
                 {field.label}
@@ -922,6 +981,7 @@ function ActionDialog({
                     name={field.key}
                     className="form-input"
                     type={field.type ?? 'text'}
+                    readOnly={field.readOnly}
                     required={!field.optional}
                     defaultValue={field.value ?? ''}
                     pattern={field.pattern}
@@ -935,6 +995,18 @@ function ActionDialog({
               </label>
             ))}
           </fieldset>
+          {confirmation && (
+            <div role="status">
+              <strong tabIndex={-1} ref={confirmationHeading}>
+                {confirmation.newPhone ? 'Confirm phone number change' : 'Confirm role revocation'}
+              </strong>
+              <p>{action.confirmation}</p>
+              {confirmation.member && confirmation.newPhone && (
+                <p>Member {confirmation.member} · New number {confirmation.newPhone}</p>
+              )}
+            </div>
+          )}
+          {busy && <p role="status">Saving…</p>}
           {error && (
             <p role="alert" className="error-message">
               {error}
@@ -944,8 +1016,13 @@ function ActionDialog({
             <button type="button" className="btn btn-secondary" disabled={busy} onClick={onClose}>
               Cancel
             </button>
+            {confirmation && (
+              <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setConfirmation(null)}>
+                Edit details
+              </button>
+            )}
             <button className="btn btn-primary" disabled={busy}>
-              {busy ? 'Saving…' : (action.submitLabel ?? 'Save')}
+              {busy ? 'Saving…' : action.confirmation && !confirmation ? 'Review change' : (action.submitLabel ?? 'Save')}
             </button>
           </div>
         </form>
@@ -961,7 +1038,12 @@ export default function AdminDashboard(): React.JSX.Element {
   const [attentionCase, setAttentionCase] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarHoverExpanded, setSidebarHoverExpanded] = useState(false);
+  const sidebarVisuallyCollapsed = sidebarCollapsed && !sidebarHoverExpanded;
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const [expandedWorkspaces, setExpandedWorkspaces] = useState<Partial<Record<WorkspaceId, boolean>>>({});
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [portal, setPortal] = useState<'admin' | 'merchant' | null>(null);
   const [portalNotice, setPortalNotice] = useState<{ org: string; nonce: number } | null>(null);
   const notificationsTrigger = useRef<HTMLButtonElement>(null);
   const [notifications, setNotifications] = useState<AdminNotification[]>([]);
@@ -993,7 +1075,8 @@ export default function AdminDashboard(): React.JSX.Element {
     [memberRoleFilter, setMemberRoleFilter] = useState('ALL'),
     [memberNocFilter, setMemberNocFilter] = useState('ALL'),
     [memberVerifiedOnly, setMemberVerifiedOnly] = useState(false),
-    [drawerTab, setDrawerTab] = useState<'application' | 'roles'>('application');
+    [drawerTab, setDrawerTab] = useState<'application' | 'roles' | 'skills'>('application'),
+    [pendingSkillsModalOpen, setPendingSkillsModalOpen] = useState(false);
   const [loading, setLoading] = useState(false),
     [pending, setPending] = useState(false),
     [error, setError] = useState(''),
@@ -1002,12 +1085,20 @@ export default function AdminDashboard(): React.JSX.Element {
     [detail, setDetail] = useState<{ membership: Membership; documents: Document[] } | null>(null);
   const epoch = useRef(0);
   const membershipReview = useRef<AbortController | null>(null);
+  const lastTabByWorkspace = useRef<Partial<Record<WorkspaceId, Tab>>>({});
+  const viewCache = useRef<Map<string, View>>(new Map());
+  const [badgesReady, setBadgesReady] = useState(false);
   const [activityError, setActivityError] = useState('');
   const [activityScope, setActivityScope] = useState<string | null>(null);
   const [theme, setTheme] = useAdminTheme();
-  const isGlobal = profile ? globalAdmin(profile) : false;
+  const isGlobal = profile ? portal !== 'merchant' && globalAdmin(profile) : false;
+  const dualPortal = Boolean(profile &&
+    approved(profile).some((member) => member.roles.includes('MERCHANT')) &&
+    approved(profile).some((member) => member.roles.some((role) => STAFF.includes(role))));
+  const choosingPortal = dualPortal && portal === null;
   const isCoordinatorOnly = Boolean(
     profile &&
+      portal !== 'merchant' &&
       !isGlobal &&
       coordinatorMembership(profile) &&
       !approved(profile).some((member) => member.roles.includes('MUNICIPALITY_ADMIN')),
@@ -1015,31 +1106,47 @@ export default function AdminDashboard(): React.JSX.Element {
   const localRoles = profile
     ? (approved(profile).find((member) => member.organizationId === tenant)?.roles ?? [])
     : [];
-  const canManageRoles = isGlobal || localRoles.includes('MUNICIPALITY_ADMIN');
-  const isStaffScope = isGlobal || localRoles.some((role) => STAFF.includes(role));
-  const isMerchantScope = localRoles.includes('MERCHANT');
+  const canManageRoles = portal !== 'merchant' && (isGlobal || localRoles.includes('MUNICIPALITY_ADMIN'));
+  const isStaffScope = portal !== 'merchant' && (isGlobal || localRoles.some((role) => STAFF.includes(role)));
+  const isMerchantScope = portal === 'merchant' && localRoles.includes('MERCHANT');
+  // Defer background sidebar badge fetches so the active screen gets all 6 browser HTTP sockets first.
+  useEffect(() => {
+    if (!profile || needsStaffCode(profile)) {
+      setBadgesReady(false);
+      return;
+    }
+    setBadgesReady(false);
+    const timer = setTimeout(() => setBadgesReady(true), 700);
+    return () => clearTimeout(timer);
+  }, [profile, tenant]);
+
   const openSafetyAlerts = useOpenSafetyAlerts(
-    profile && isStaffScope && tenant !== 'GLOBAL' ? tenant : null,
+    badgesReady && profile && isStaffScope && tenant !== 'GLOBAL' ? tenant : null,
     revision,
   );
   const openComplaints = useOpenComplaints(
-    Boolean(profile) && isStaffScope,
+    badgesReady && Boolean(profile) && isStaffScope,
     tenant === 'GLOBAL' ? null : tenant,
     revision,
   );
   const waitingRestrictions = useWaitingRestrictions(
-    Boolean(profile) && canManageRoles,
+    badgesReady && Boolean(profile) && canManageRoles,
     tenant === 'GLOBAL' ? null : tenant,
     revision,
   );
   const waitingClosures = useWaitingClosures(
-    Boolean(profile) && canManageRoles,
+    badgesReady && Boolean(profile) && canManageRoles,
     tenant === 'GLOBAL' ? null : tenant,
     revision,
   );
   const waitingRecoveries = useWaitingRecoveries(
-    Boolean(profile) && canManageRoles,
+    badgesReady && Boolean(profile) && canManageRoles,
     isGlobal,
+    tenant === 'GLOBAL' ? null : tenant,
+    revision,
+  );
+  const pendingSkillReviews = usePendingSkillReviews(
+    badgesReady && Boolean(profile) && isStaffScope,
     tenant === 'GLOBAL' ? null : tenant,
     revision,
   );
@@ -1066,6 +1173,45 @@ export default function AdminDashboard(): React.JSX.Element {
   const [directoryError, setDirectoryError] = useState('');
   const selectedOrg = organizations.find((organization) => organization.id === tenant);
   const page = tabs.find((item) => item.id === tab);
+  const isMerchantOnly = !isStaffScope && isMerchantScope;
+  const tabAlertCount = (id: Tab): number => {
+    if (id === 'memberships') return pendingSkillReviews;
+    if (id === 'safety') return openSafetyAlerts;
+    if (id === 'complaints') return openComplaints;
+    if (id === 'restrictions') return waitingRestrictions;
+    if (id === 'closures') return waitingClosures;
+    if (id === 'phone-recoveries') return waitingRecoveries;
+    return 0;
+  };
+  const visibleWorkspaces = WORKSPACES.map((workspace) => {
+    const visibleTabs = workspace.tabs
+      .map((tabId) => tabs.find((item) => item.id === tabId))
+      .filter((item): item is (typeof tabs)[number] => Boolean(item));
+    const badgeCount = visibleTabs.reduce((sum, item) => sum + tabAlertCount(item.id), 0);
+    return {
+      ...workspace,
+      displayLabel: isCoordinatorOnly && workspace.coordinatorLabel ? workspace.coordinatorLabel : workspace.label,
+      displayDescription:
+        isCoordinatorOnly && workspace.coordinatorDescription
+          ? workspace.coordinatorDescription
+          : workspace.description,
+      visibleTabs,
+      badgeCount,
+    };
+  }).filter((workspace) => workspace.visibleTabs.length > 0);
+  const activeWorkspace =
+    visibleWorkspaces.find((workspace) => workspace.visibleTabs.some((item) => item.id === tab)) ??
+    visibleWorkspaces[0];
+  const hasSidebarDropdown = (workspaceId: WorkspaceId, count: number) =>
+    count > 1 && workspaceId !== 'home';
+  useEffect(() => {
+    if (!activeWorkspace) return;
+    if (hasSidebarDropdown(activeWorkspace.id, activeWorkspace.visibleTabs.length)) {
+      setExpandedWorkspaces((prev) =>
+        prev[activeWorkspace.id] ? prev : { ...prev, [activeWorkspace.id]: true },
+      );
+    }
+  }, [activeWorkspace?.id]);
   const nextApproval = view.metrics?.pendingSuperAdmins[0];
   const shownOrgs = organizations.filter(
     (organization) => tenant === 'GLOBAL' || organization.id === tenant,
@@ -1222,49 +1368,76 @@ export default function AdminDashboard(): React.JSX.Element {
     if (!profile || needsStaffCode(profile)) return;
     try {
       sessionStorage.setItem('timebank-dashboard:' + profile.id, JSON.stringify({
-        tab, tenant, status, offset, eventType: /^[A-Z0-9_]{1,80}$/.test(eventType) ? eventType : '',
+        tab, tenant, status, offset, portal, eventType: /^[A-Z0-9_]{1,80}$/.test(eventType) ? eventType : '',
       }));
     } catch {
       // Storage may be disabled. The dashboard still works in this tab.
     }
-  }, [profile, tab, tenant, status, offset, eventType]);
+  }, [profile, tab, tenant, status, offset, eventType, portal]);
 
-  function signedIn(next: Profile) {
+  function signedIn(next: Profile, selectedPortal?: 'admin' | 'merchant' | null, selectedOrg?: string) {
+    closeMembershipReview();
+    setAction(null);
+    setSearch('');
+    setSearchText('');
+    setMenuOpen(false);
     epoch.current++;
     setProfile(next);
     setView(empty());
     setDetail(null);
     setError('');
     setNotice('');
-    const central = globalAdmin(next);
-    const memberships = staffMemberships(next);
-    const locked = !central && !memberships.some((member) =>
-      member.roles.includes('MUNICIPALITY_ADMIN')) ? coordinatorMembership(next)?.organizationId : null;
-    let saved: { tab?: Tab; tenant?: string; status?: string; offset?: number; eventType?: string } = {};
+    const staff = approved(next).filter((member) => member.roles.some((role) => STAFF.includes(role)));
+    const merchants = approved(next).filter((member) => member.roles.includes('MERCHANT'));
+    let saved: { tab?: Tab; tenant?: string; status?: string; offset?: number; eventType?: string; portal?: 'admin' | 'merchant' } = {};
     try {
       saved = JSON.parse(sessionStorage.getItem('timebank-dashboard:' + next.id) ?? '{}') ?? {};
     } catch {
       // Start with the default view when saved navigation is unavailable.
     }
-    const scoped = locked ?? (central && typeof saved.tenant === 'string'
-      ? saved.tenant
-      : memberships.find((member) => member.organizationId === saved.tenant)?.organizationId
+    const requestedPortal = selectedPortal === undefined ? saved.portal : selectedPortal;
+    const mode = staff.length && merchants.length
+      ? requestedPortal === 'admin' || requestedPortal === 'merchant' ? requestedPortal : null
+      : merchants.length ? 'merchant' : 'admin';
+    setPortal(mode);
+    const central = mode !== 'merchant' && globalAdmin(next);
+    const memberships = mode === 'merchant' ? merchants : staff;
+    const locked = mode !== 'merchant' && !central && !memberships.some((member) => member.roles.includes('MUNICIPALITY_ADMIN'))
+      ? coordinatorMembership(next)?.organizationId : null;
+    const preferredOrg = selectedOrg ?? (central && selectedPortal === 'admin' ? 'GLOBAL' : saved.tenant);
+    const scoped = locked ?? (central && typeof preferredOrg === 'string'
+      ? preferredOrg
+      : memberships.find((member) => member.organizationId === preferredOrg)?.organizationId
         ?? (central ? 'GLOBAL' : memberships[0]?.organizationId ?? 'GLOBAL'));
     const roles = memberships.find((member) => member.organizationId === scoped)?.roles ?? [];
-    const staff = central || roles.some((role) => STAFF.includes(role));
+    const hasStaffScope = mode !== 'merchant' && (central || roles.some((role) => STAFF.includes(role)));
     const manager = central || roles.includes('MUNICIPALITY_ADMIN');
-    const restored = PAGES.find((item) => item.id === saved.tab &&
-      (staff || item.id === 'loyalty') && (!item.centralOnly || central) &&
-      (!item.managersOnly || manager));
+    const urlTab =
+      typeof window !== 'undefined'
+        ? (new URLSearchParams(window.location.search).get('tab') as Tab | null)
+        : null;
+    const restoreNavigation = selectedPortal === undefined || !staff.length || !merchants.length;
+    const restored = PAGES.find(
+      (item) =>
+        restoreNavigation && item.id === (urlTab ?? saved.tab) &&
+        (hasStaffScope || item.id === 'loyalty') &&
+        (!item.centralOnly || central) &&
+        (!item.managersOnly || manager),
+    );
+    const initialTab: Tab = restored?.id ?? (central ? 'overview' : hasStaffScope ? 'attention' : 'loyalty');
     setTenant(scoped);
-    setTab(restored?.id ?? (central ? 'overview' : staff ? 'attention' : 'loyalty'));
+    setTab(initialTab);
+    lastTabByWorkspace.current[workspaceForTab(initialTab).id] = initialTab;
+    syncUrlTab(initialTab, true);
     setStatus(restored && typeof saved.status === 'string' && /^[A-Z_]{1,30}$/.test(saved.status) ? saved.status : '');
     setEventType(restored && typeof saved.eventType === 'string' && /^[A-Z0-9_]{1,80}$/.test(saved.eventType) ? saved.eventType : '');
     setOffset(restored && Number.isSafeInteger(saved.offset) && saved.offset! >= 0 ? saved.offset! : 0);
   }
   const expired = useCallback(() => {
     epoch.current++;
+    viewCache.current.clear();
     setProfile(null);
+    setPortal(null);
     setOrganizations([]);
     setWardCounts({});
     setDirectoryError('');
@@ -1323,7 +1496,7 @@ export default function AdminDashboard(): React.JSX.Element {
     if (!isMerchantScope) return;
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') setNotificationsRevision(n => n + 1);
-    }, 10000);
+    }, 60000);
     return () => clearInterval(timer);
   }, [isMerchantScope]);
   useEffect(() => {
@@ -1351,7 +1524,11 @@ export default function AdminDashboard(): React.JSX.Element {
       'GET', undefined, controller.signal,
     ).then(({ data }) => {
       if (controller.signal.aborted) return;
-      const allowed = new Set(staffMemberships(profile).map((member) => member.organizationId));
+      const allowed = new Set(staffMemberships(profile)
+        .filter((member) => portal === 'merchant'
+          ? member.roles.includes('MERCHANT')
+          : portal === 'admin' ? member.roles.some((role) => STAFF.includes(role)) : true)
+        .map((member) => member.organizationId));
       const locked = isCoordinatorOnly ? coordinatorMembership(profile)?.organizationId : null;
       setOrganizations(isGlobal ? data : data.filter((org) =>
         allowed.has(org.id) && (!locked || org.id === locked)));
@@ -1368,7 +1545,7 @@ export default function AdminDashboard(): React.JSX.Element {
       if (!controller.signal.aborted) setDirectoryLoading(false);
     });
     return () => controller.abort();
-  }, [profile, isGlobal, isCoordinatorOnly, revision, expired]);
+  }, [profile, isGlobal, isCoordinatorOnly, revision, expired, portal]);
 
   useEffect(() => {
     if (!profile || needsStaffCode(profile)) return;
@@ -1376,8 +1553,15 @@ export default function AdminDashboard(): React.JSX.Element {
       setLoading(false);
       return;
     }
+    const cacheKey = `${tab}:${tenant}:${status}:${search}:${eventType}:${offset}`;
+    const cached = viewCache.current.get(cacheKey);
+    if (cached) {
+      setView(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     const controller = new AbortController();
-    setLoading(true);
     setError('');
     async function load() {
       let next = empty();
@@ -1424,11 +1608,15 @@ export default function AdminDashboard(): React.JSX.Element {
         setActivityScope(tenant);
         const retainMetrics = metrics.status === 'rejected' &&
           !(metrics.reason instanceof ApiError && metrics.reason.status === 403);
-        setView((previous) => ({
-          ...next,
-          metrics: retainMetrics ? previous.metrics : next.metrics,
-          events: retainActivity ? previous.events : next.events,
-        }));
+        setView((previous) => {
+          const merged = {
+            ...next,
+            metrics: retainMetrics ? previous.metrics : next.metrics,
+            events: retainActivity ? previous.events : next.events,
+          };
+          viewCache.current.set(cacheKey, merged);
+          return merged;
+        });
         return;
       }
       if (tab === 'memberships' && tenant !== 'GLOBAL') {
@@ -1457,7 +1645,10 @@ export default function AdminDashboard(): React.JSX.Element {
           )),
         };
       }
-      if (!controller.signal.aborted) setView(next);
+      if (!controller.signal.aborted) {
+        viewCache.current.set(cacheKey, next);
+        setView(next);
+      }
     }
     load()
       .catch((cause: unknown) => {
@@ -1520,10 +1711,39 @@ export default function AdminDashboard(): React.JSX.Element {
     setView((previous) => tab === 'overview' && isGlobal ? { ...empty(), metrics: previous.metrics } : empty());
     setNotice('');
   }
+  function syncUrlTab(nextTab: Tab, replace = false) {
+    if (typeof window === 'undefined') return;
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.get('tab') === nextTab) return;
+      url.searchParams.set('tab', nextTab);
+      if (replace) window.history.replaceState({ tab: nextTab }, '', url.toString());
+      else window.history.pushState({ tab: nextTab }, '', url.toString());
+    } catch {
+      // Ignore history API restrictions in sandboxed embeds.
+    }
+  }
+  useEffect(() => {
+    if (!profile || needsStaffCode(profile)) return;
+    function onPopState() {
+      const param = new URLSearchParams(window.location.search).get('tab') as Tab | null;
+      if (!param) return;
+      if (tabs.some((item) => item.id === param) && param !== tab) {
+        lastTabByWorkspace.current[workspaceForTab(param).id] = param;
+        setTab(param);
+        setDetail(null);
+        setNotice('');
+      }
+    }
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [profile, tabs, tab]);
   function changeTab(value: Tab) {
     closeMembershipReview();
     if (menuOpen) mobileMenu.current?.focus();
     setMenuOpen(false);
+    lastTabByWorkspace.current[workspaceForTab(value).id] = value;
+    syncUrlTab(value, false);
     if (value === tab && tab === 'overview') return;
     setTab(value);
     setActivityError('');
@@ -1533,8 +1753,19 @@ export default function AdminDashboard(): React.JSX.Element {
     setSearchText('');
     setOffset(0);
     setDetail(null);
-    setView(empty());
+    const nextCacheKey = `${value}:${tenant}::::0`;
+    setView(viewCache.current.get(nextCacheKey) ?? empty());
     setNotice('');
+  }
+  function selectWorkspace(workspaceId: WorkspaceId) {
+    const targetWorkspace = visibleWorkspaces.find((workspace) => workspace.id === workspaceId);
+    if (!targetWorkspace || targetWorkspace.visibleTabs.length === 0) return;
+    const remembered = lastTabByWorkspace.current[workspaceId];
+    const nextTab =
+      remembered && targetWorkspace.visibleTabs.some((item) => item.id === remembered)
+        ? remembered
+        : targetWorkspace.visibleTabs[0]!.id;
+    changeTab(nextTab);
   }
   function refreshDashboard() {
     setRevision((value) => value + 1);
@@ -1593,6 +1824,13 @@ export default function AdminDashboard(): React.JSX.Element {
     setPending(true);
     try {
       await api('/api/session', 'DELETE');
+      if (profile) {
+        try {
+          sessionStorage.removeItem('timebank-dashboard:' + profile.id);
+        } catch {
+          // Navigation storage may be disabled in this browser.
+        }
+      }
       expired();
     } catch (cause) {
       expired();
@@ -1606,7 +1844,7 @@ export default function AdminDashboard(): React.JSX.Element {
   }
 
   const showDashboardErrors = isGlobal && tab === 'overview';
-  const profileRole = isGlobal
+  const profileRole = isMerchantOnly ? 'Merchant' : isGlobal
     ? 'Super Admin'
     : localRoles.includes('MUNICIPALITY_ADMIN')
       ? 'Municipality Admin'
@@ -1618,7 +1856,7 @@ export default function AdminDashboard(): React.JSX.Element {
   if (!profile)
     return (
       <AdminSignInLayout theme={theme ?? 'light'} onThemeChange={setTheme}>
-        <SignIn onSignedIn={signedIn} />
+        <SignIn onSignedIn={(next) => signedIn(next, null)} />
         {error && <AdminLoginAlert>{error}</AdminLoginAlert>}
       </AdminSignInLayout>
     );
@@ -1627,35 +1865,77 @@ export default function AdminDashboard(): React.JSX.Element {
       <AdminSignInLayout theme={theme ?? 'light'} onThemeChange={setTheme}>
         <StaffCodeStep
           profile={profile}
-          onVerified={signedIn}
+          onVerified={(next) => signedIn(next, null)}
           onSignOut={signOut}
         />
       </AdminSignInLayout>
     );
+  if (choosingPortal) {
+    return (
+      <AdminSignInLayout theme={theme ?? 'light'} onThemeChange={setTheme}>
+        <h1 id="admin-login-title">Choose your portal</h1>
+        <div className="stack">
+          <button type="button" className="btn btn-primary" onClick={() => signedIn(profile, 'admin')}>
+            {globalAdmin(profile) ? 'Super Admin dashboard' : isCoordinatorOnly ? 'Coordinator dashboard' : 'Municipality Admin dashboard'}
+          </button>
+          <button type="button" className="btn btn-secondary" onClick={() => signedIn(profile, 'merchant')}>
+            Merchant portal
+          </button>
+          <button type="button" className="btn btn-secondary" disabled={pending} onClick={() => void signOut()}>
+            Sign out
+          </button>
+        </div>
+      </AdminSignInLayout>
+    );
+  }
   return (
-    <div className="app-container" data-admin-theme={theme ?? 'light'} data-admin-overview={isGlobal && tab === 'overview' ? true : undefined}>
+    <div
+      className="app-container"
+      data-admin-theme={theme ?? 'light'}
+      data-admin-home={activeWorkspace?.id === 'home' ? true : undefined}
+      data-admin-overview={isGlobal && tab === 'overview' ? true : undefined}
+      data-merchant-only={isMerchantOnly ? 'true' : undefined}
+    >
       <aside
         className="sidebar"
         data-menu-open={menuOpen}
-        data-collapsed={sidebarCollapsed}
+        data-collapsed={sidebarVisuallyCollapsed}
+        data-hover-expanded={sidebarCollapsed && sidebarHoverExpanded ? 'true' : undefined}
+        onMouseEnter={() => {
+          if (sidebarCollapsed) setSidebarHoverExpanded(true);
+        }}
+        onMouseLeave={() => setSidebarHoverExpanded(false)}
         inert={action !== null || detail !== null || notificationsOpen}
       >
         <div className="brand-badge modern-brand-badge">
           <div className="brand-lockup">
-            <BrandMark size={30} variant={sidebarCollapsed ? 'mark' : 'full'} />
+            <div className="super-brand-lockup" aria-label="TimeBank Admin">
+              <span className="super-brand-mark" aria-hidden="true">TB</span>
+              {!sidebarVisuallyCollapsed && (
+                <span className="super-brand-copy">
+                  <span className="brand-title">TimeBank</span>
+                  <span className="brand-subtitle">
+                    {isGlobal ? 'Super Admin' : selectedOrg?.name ?? profileRole}
+                  </span>
+                </span>
+              )}
+            </div>
           </div>
+          <button
+            className="sidebar-collapse-toggle"
+            type="button"
+            aria-label={sidebarCollapsed ? 'Pin sidebar open' : 'Collapse sidebar'}
+            title={sidebarCollapsed ? 'Pin sidebar open' : 'Collapse sidebar (hover to expand)'}
+            aria-expanded={!sidebarVisuallyCollapsed}
+            aria-controls="dashboard-navigation"
+            onClick={() => {
+              setSidebarCollapsed((collapsed) => !collapsed);
+              setSidebarHoverExpanded(false);
+            }}
+          >
+            <Icon name={sidebarCollapsed ? 'panelLeftOpen' : 'panelLeftClose'} size={16} />
+          </button>
         </div>
-        <button
-          className="sidebar-collapse-toggle"
-          type="button"
-          aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          aria-expanded={!sidebarCollapsed}
-          aria-controls="dashboard-navigation"
-          onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
-        >
-          <Icon name={sidebarCollapsed ? 'chevronRight' : 'chevronLeft'} size={14} />
-        </button>
         <button
           className="sidebar-menu-toggle"
           type="button"
@@ -1665,67 +1945,121 @@ export default function AdminDashboard(): React.JSX.Element {
           onClick={() => setMenuOpen((open) => !open)}
         >
           <span>
-            Menu <small>{page?.text}</small>
+            Menu <small>{activeWorkspace?.displayLabel ?? page?.text}</small>
           </span>
           <Icon name="chevronRight" />
         </button>
         <nav className="nav-group" id="dashboard-navigation" aria-label="Dashboard">
-          {NAV_GROUPS.map((group, index) => {
-            const items = tabs.filter((item) => item.group === group);
+          {WORKSPACE_GROUPS.map((group, index) => {
+            const items = visibleWorkspaces.filter((workspace) => workspace.group === group);
             if (items.length === 0) return null;
             const headingId = `dashboard-nav-group-${index}`;
             return (
               <div className="workspace-nav-section" key={group} role={group ? 'group' : undefined} aria-labelledby={group ? headingId : undefined}>
                 {group && <div className="nav-section" id={headingId}>{group}</div>}
-                {items.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    id={`nav-${item.id}`}
-                    className={`nav-item ${tab === item.id ? 'active' : ''}`}
-                    aria-current={tab === item.id ? 'page' : undefined}
-                    title={`${item.text}: ${item.description}`}
-                    disabled={pending}
-                    onClick={() => changeTab(item.id)}
-                  >
-                    <Icon name={item.icon} />
-                    <span className="workspace-nav-label">{item.text}</span>
-                    {item.id === 'safety' && openSafetyAlerts > 0 && (
-                      <span className="nav-alert-count" role="status">
-                        {openSafetyAlerts}
-                        <span className="sr-only"> open</span>
-                      </span>
-                    )}
-                    {item.id === 'complaints' && openComplaints > 0 && (
-                      <span className="nav-alert-count" role="status">
-                        {openComplaints}
-                        <span className="sr-only"> open</span>
-                      </span>
-                    )}
-                    {item.id === 'restrictions' && waitingRestrictions > 0 && (
-                      <span className="nav-alert-count" role="status">
-                        {waitingRestrictions}
-                        <span className="sr-only"> waiting</span>
-                      </span>
-                    )}
-                    {item.id === 'closures' && waitingClosures > 0 && (
-                      <span className="nav-alert-count" role="status">
-                        {waitingClosures}
-                        <span className="sr-only"> waiting</span>
-                      </span>
-                    )}
-                    {item.id === 'phone-recoveries' && waitingRecoveries > 0 && (
-                      <span className="nav-alert-count" role="status">
-                        {waitingRecoveries}
-                        <span className="sr-only"> waiting</span>
-                      </span>
-                    )}
-                  </button>
-                ))}
+                {items.map((workspace) => {
+                  const isActive = activeWorkspace?.id === workspace.id;
+                  const useDropdown = hasSidebarDropdown(workspace.id, workspace.visibleTabs.length);
+                  const isExpanded = Boolean(expandedWorkspaces[workspace.id]);
+                  return (
+                    <div key={workspace.id} className="sidebar-nav-group-item">
+                      <button
+                        type="button"
+                        id={`nav-workspace-${workspace.id}`}
+                        className={`nav-item ${isActive ? 'active' : ''}`}
+                        aria-current={isActive ? 'page' : undefined}
+                        aria-expanded={useDropdown ? isExpanded : undefined}
+                        title={`${workspace.displayLabel}: ${workspace.displayDescription}`}
+                        disabled={pending}
+                        onClick={() => {
+                          if (useDropdown && !sidebarVisuallyCollapsed) {
+                            if (isActive) {
+                              setExpandedWorkspaces((prev) => ({
+                                ...prev,
+                                [workspace.id]: !prev[workspace.id],
+                              }));
+                            } else {
+                              setExpandedWorkspaces((prev) => ({
+                                ...prev,
+                                [workspace.id]: true,
+                              }));
+                              selectWorkspace(workspace.id);
+                            }
+                          } else {
+                            selectWorkspace(workspace.id);
+                          }
+                        }}
+                      >
+                        <Icon name={workspace.icon} />
+                        <span className="workspace-nav-label">{workspace.displayLabel}</span>
+                        {workspace.badgeCount > 0 && (!useDropdown || !isExpanded || sidebarVisuallyCollapsed) && (
+                          <span className="nav-alert-count" role="status">
+                            {workspace.badgeCount}
+                            <span className="sr-only"> pending</span>
+                          </span>
+                        )}
+                        {useDropdown && (
+                          <span className={`sidebar-caret ${isExpanded ? 'is-open' : ''}`} aria-hidden="true">
+                            <Icon name="chevronDown" size={14} />
+                          </span>
+                        )}
+                      </button>
+
+                      {useDropdown && isExpanded && !sidebarVisuallyCollapsed && (
+                        <div className="sidebar-dropdown" role="group" aria-label={`${workspace.displayLabel} sections`}>
+                          {workspace.visibleTabs.map((subItem) => {
+                            const subActive = tab === subItem.id;
+                            const count = tabAlertCount(subItem.id);
+                            const meta = SUBTAB_LABELS[subItem.id];
+                            const subLabel =
+                              isCoordinatorOnly && meta?.coordinatorLabel
+                                ? meta.coordinatorLabel
+                                : meta?.label ?? subItem.text;
+                            return (
+                              <button
+                                key={subItem.id}
+                                type="button"
+                                id={`nav-sub-${subItem.id}`}
+                                className={`sidebar-subitem ${subActive ? 'active' : ''}`}
+                                aria-current={subActive ? 'page' : undefined}
+                                disabled={pending}
+                                onClick={() => changeTab(subItem.id)}
+                              >
+                                <span className="sidebar-subdot" aria-hidden="true" />
+                                <span className="sidebar-sublabel">{subLabel}</span>
+                                {count > 0 && (
+                                  <span className="nav-alert-count" role="status">
+                                    {count}
+                                    <span className="sr-only"> pending</span>
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             );
           })}
         </nav>
+        {!sidebarVisuallyCollapsed && (
+          <div className="sidebar-utility">
+            <button
+              type="button"
+              className="nav-item"
+              onClick={() => setNotificationsOpen(true)}
+            >
+              <Icon name="bell" />
+              <span className="workspace-nav-label">Notifications</span>
+              {!isGlobal && notifications.length > 0 && (
+                <span className="nav-alert-count">{notifications.length}</span>
+              )}
+            </button>
+          </div>
+        )}
         <div className="sidebar-bottom">
           <div className="sidebar-account" aria-label="Signed-in account">
             <span
@@ -1738,13 +2072,74 @@ export default function AdminDashboard(): React.JSX.Element {
               <strong>{profileRole}</strong>
               <small>{phone(profile.phoneE164)}</small>
             </span>
+            <button
+              type="button"
+              className="sidebar-signout-btn"
+              title="Sign out"
+              aria-label="Sign out"
+              disabled={pending}
+              onClick={() => void signOut()}
+            >
+              <Icon name="logout" size={16} />
+            </button>
           </div>
         </div>
       </aside>
       <div className="main-wrapper" inert={action !== null || detail !== null || notificationsOpen}>
-        <header className="top-bar admin-topbar">
-          <div className="top-bar-inner admin-unified-toolbar">
-            <div className="top-actions">
+        <header className="top-bar admin-topbar ls-header">
+          <div className="top-bar-inner admin-unified-toolbar ls-header-inner">
+            {/* Left: Workspace Icon Tile + Clickable Breadcrumb + Pending Pill */}
+            <div className="ls-header-left">
+              {isMerchantOnly ? (
+                <div className="merchant-portal-brand">
+                  <BrandMark size={26} variant="full" />
+                </div>
+              ) : (
+                <div className="ls-breadcrumb" aria-label="Current location">
+                  <span className="ls-header-badge-icon" aria-hidden="true">
+                    <Icon name={activeWorkspace?.icon ?? page?.icon ?? 'overview'} size={17} />
+                  </span>
+                  <div className="ls-crumb-trail">
+                    {activeWorkspace &&
+                      SUBTAB_LABELS[tab]?.label &&
+                      SUBTAB_LABELS[tab]?.label !== activeWorkspace.displayLabel && (
+                        <>
+                          <button
+                            type="button"
+                            className="ls-crumb-parent-btn"
+                            onClick={() => selectWorkspace(activeWorkspace.id)}
+                          >
+                            {activeWorkspace.displayLabel}
+                          </button>
+                          <span className="ls-crumb-sep" aria-hidden="true">/</span>
+                        </>
+                      )}
+                    <strong className="ls-crumb-current">
+                      {SUBTAB_LABELS[tab]?.label ?? activeWorkspace?.displayLabel ?? page?.text ?? 'Dashboard'}
+                    </strong>
+                    {tabAlertCount(tab) > 0 && (
+                      <span className="ls-pending-pill" role="status">
+                        {tabAlertCount(tab)} pending
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Center: Command-Palette Quick Jump Search */}
+            {!isMerchantOnly && (
+              <div className="ls-header-center">
+                <AdminPageSearch
+                  pages={tabs}
+                  disabled={pending || action !== null || detail !== null || notificationsOpen}
+                  onSelect={changeTab}
+                />
+              </div>
+            )}
+
+            {/* Right: Municipality Scope Switcher + Utility Action Dock */}
+            <div className="ls-header-right">
               <div className="scope-label">
                 <span id="organization-scope-label" className="sr-only">Organization scope</span>
                 {isCoordinatorOnly ? (
@@ -1752,7 +2147,6 @@ export default function AdminDashboard(): React.JSX.Element {
                     <div className="scope-select-trigger">
                       <span className="scope-current-icon"><Icon name="organizations" /></span>
                       <span className="scope-current-text">
-                        <small className="scope-current-caption">Assigned organization</small>
                         <strong>{selectedOrg?.name ?? 'Organization'}</strong>
                       </span>
                     </div>
@@ -1767,70 +2161,176 @@ export default function AdminDashboard(): React.JSX.Element {
                   />
                 )}
               </div>
+
+              <span className="ls-header-divider" aria-hidden="true" />
+
+              <div className="ls-header-actions">
+                <button
+                  type="button"
+                  className={`ls-header-icon-btn ${loading ? 'is-spinning' : ''}`}
+                  disabled={pending || loading || directoryLoading}
+                  onClick={refreshDashboard}
+                  aria-label="Refresh data"
+                  title={loading ? 'Refreshing…' : 'Refresh data'}
+                >
+                  <Icon name="refresh" size={16} />
+                </button>
+                {dualPortal && (
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => setPortal(null)}>
+                    Switch portal
+                  </button>
+                )}
+                <AdminThemeButton theme={theme ?? 'light'} onChange={setTheme} />
+                <button
+                  className="ls-header-icon-btn ls-header-bell-btn"
+                  ref={notificationsTrigger}
+                  type="button"
+                  title="Notifications"
+                  aria-label="Notifications"
+                  aria-expanded={notificationsOpen}
+                  onClick={() => setNotificationsOpen(true)}
+                >
+                  <Icon name="bell" size={16} />
+                  {!isGlobal && notifications.length > 0 && (
+                    <span className="ls-bell-pill">{notifications.length}</span>
+                  )}
+                </button>
+                <div className={isMerchantOnly ? '' : 'ls-header-profile-mobile-only'}>
+                  <AdminProfileDropdown
+                    role={profileRole}
+                    phone={phone(profile.phoneE164)}
+                    pending={pending}
+                    onSignOut={signOut}
+                  />
+                </div>
+              </div>
             </div>
-            <AdminPageSearch pages={tabs} disabled={pending || action !== null || detail !== null || notificationsOpen} onSelect={changeTab} />
-            <button
-              type="button"
-              className="topbar-icon-button"
-              disabled={pending || loading || directoryLoading}
-              onClick={refreshDashboard}
-              aria-label="Refresh data"
-              title="Refresh data"
-            >
-              <Icon name="refresh" size={18} />
-            </button>
-            <AdminThemeButton theme={theme ?? 'light'} onChange={setTheme} />
-            <button
-              className="topbar-icon-button topbar-notifications-button"
-              ref={notificationsTrigger}
-              type="button"
-              title="Notifications"
-              aria-label="Notifications"
-              aria-expanded={notificationsOpen}
-              onClick={() => setNotificationsOpen(true)}
-            >
-              <Icon name="bell" size={18} />
-              {!isGlobal && notifications.length > 0 && <span className="bell-red-badge" />}
-            </button>
-            <AdminProfileDropdown role={profileRole} phone={phone(profile.phoneE164)} pending={pending} onSignOut={signOut} />
           </div>
         </header>
-        <main className="content-body" aria-busy={loading || pending || directoryLoading}>
-          <div className="page-title admin-content-heading workspace-heading">
-            <div>
-              <span className="overview-eyebrow">
-                {tab === 'overview'
-                  ? 'Platform overview'
-                  : page?.group || `${profileRole} workspace`}
-              </span>
-              <h1>{tab === 'overview' ? 'Welcome back' : page?.text}</h1>
-              <p>
-                {tab === 'overview'
-                  ? 'Review pending work and track participation across municipalities.'
-                  : page?.description}
-              </p>
+        <main
+          className={`content-body ${
+            tab === 'wards' && tenant !== 'GLOBAL' && !isMerchantOnly
+              ? 'pw-compact-body ls-map-body'
+              : (activeWorkspace?.id === 'people' && !isMerchantOnly) || isMerchantOnly
+                ? 'pw-compact-body'
+                : ''
+          }`}
+          aria-busy={loading || pending || directoryLoading}
+        >
+          {isMerchantOnly || (tab === 'wards' && tenant !== 'GLOBAL') ? null : activeWorkspace?.id === 'people' ? (
+            <div className="pw-top-strip">
+              <div className="pw-top-title">
+                <h1>
+                  {SUBTAB_LABELS[tab]?.label ?? activeWorkspace.displayLabel}
+                </h1>
+                {selectedOrg && <span className="pw-top-org">{selectedOrg.name}</span>}
+              </div>
+              <nav
+                className="pw-subtabs has-sidebar-dropdown"
+                role="tablist"
+                aria-label={`${activeWorkspace.displayLabel} sections`}
+              >
+                {activeWorkspace.visibleTabs.map((subItem) => {
+                  const active = tab === subItem.id;
+                  const count = tabAlertCount(subItem.id);
+                  const meta = SUBTAB_LABELS[subItem.id];
+                  const subLabel =
+                    isCoordinatorOnly && meta?.coordinatorLabel
+                      ? meta.coordinatorLabel
+                      : meta?.label ?? subItem.text;
+                  return (
+                    <button
+                      key={subItem.id}
+                      type="button"
+                      role="tab"
+                      id={`subtab-${subItem.id}`}
+                      aria-selected={active}
+                      className={`pw-subtab ${active ? 'active' : ''}`}
+                      disabled={pending}
+                      onClick={() => changeTab(subItem.id)}
+                    >
+                      <Icon name={subItem.icon} size={14} />
+                      <span>{subLabel}</span>
+                      {count > 0 && (
+                        <span className="workspace-subtab-badge" role="status">
+                          {count}
+                          <span className="sr-only"> pending</span>
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </nav>
             </div>
-            <div className="workspace-heading-pills">
-              <span className="workspace-role-pill">
-                <Icon
-                  name={
-                    isGlobal
-                      ? 'crown'
-                      : profileRole === 'Merchant'
-                        ? 'wallet'
-                        : 'safety'
-                  }
-                  size={13}
-                />
-                {profileRole}
-              </span>
-              <span className="workspace-scope">
-                <Icon name={selectedOrg ? 'organizations' : 'globe'} size={15} />{' '}
-                {selectedOrg?.name ??
-                  (tab === 'overview' ? 'Platform-wide totals' : 'All organizations')}
-              </span>
-            </div>
-          </div>
+          ) : (
+            <>
+              <div className="page-title admin-content-heading workspace-heading workspace-heading-clean">
+                <div>
+                  {tab !== 'overview' && (
+                    <span className="overview-eyebrow">
+                      {isMerchantOnly ? 'Merchant portal' : activeWorkspace?.displayLabel ?? page?.text}
+                    </span>
+                  )}
+                  <h1>
+                    {isMerchantOnly
+                      ? 'My Shop & Rewards'
+                      : tab === 'overview'
+                        ? 'Dashboard overview'
+                        : activeWorkspace?.displayLabel ?? page?.text}
+                  </h1>
+                  <p>
+                    {isMerchantOnly
+                      ? 'Manage your shop profile, offers, and member reward claims.'
+                      : tab === 'overview'
+                        ? 'Review pending work and track participation across municipalities.'
+                        : page?.description ?? activeWorkspace?.displayDescription}
+                  </p>
+                </div>
+              </div>
+              {!isMerchantOnly && activeWorkspace && activeWorkspace.visibleTabs.length > 1 && (
+                <nav
+                  className={`workspace-subtabs-bar ${
+                    hasSidebarDropdown(activeWorkspace.id, activeWorkspace.visibleTabs.length)
+                      ? 'has-sidebar-dropdown'
+                      : ''
+                  }`}
+                  role="tablist"
+                  aria-label={`${activeWorkspace.displayLabel} sections`}
+                >
+                  {activeWorkspace.visibleTabs.map((subItem) => {
+                    const active = tab === subItem.id;
+                    const count = tabAlertCount(subItem.id);
+                    const meta = SUBTAB_LABELS[subItem.id];
+                    const subLabel =
+                      isCoordinatorOnly && meta?.coordinatorLabel
+                        ? meta.coordinatorLabel
+                        : meta?.label ?? subItem.text;
+                    return (
+                      <button
+                        key={subItem.id}
+                        type="button"
+                        role="tab"
+                        id={`subtab-${subItem.id}`}
+                        aria-selected={active}
+                        className={`workspace-subtab ${active ? 'active' : ''}`}
+                        disabled={pending}
+                        onClick={() => changeTab(subItem.id)}
+                      >
+                        <Icon name={subItem.icon} size={15} />
+                        <span>{subLabel}</span>
+                        {count > 0 && (
+                          <span className="workspace-subtab-badge" role="status">
+                            {count}
+                            <span className="sr-only"> pending</span>
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </nav>
+              )}
+            </>
+          )}
           {showDashboardErrors && (directoryError || error) && (
             <div className="super-dashboard-error">
               <span className="super-icon-tile" data-accent="warning"><Icon name="complaints" size={18} /></span>
@@ -1854,7 +2354,7 @@ export default function AdminDashboard(): React.JSX.Element {
               {notice}
             </p>
           )}
-          {(loading || directoryLoading) && (
+          {(loading || (directoryLoading && organizations.length === 0)) && (
             <AdminLoading>
               {tab === 'overview' ? (view.metrics ? 'Refreshing dashboard…' : 'Loading dashboard…') : 'Loading records…'}
             </AdminLoading>
@@ -1863,356 +2363,136 @@ export default function AdminDashboard(): React.JSX.Element {
             <div className="ov-dashboard">
               {view.metrics && (() => {
                 const metrics = view.metrics;
-                const initials = (name?: string | null) =>
-                  name?.trim()
-                    ? name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? '').join('')
-                    : '';
-                const pendingMembers = view.memberships.filter((m) => ['APPLIED', 'PENDING_REVIEW'].includes(m.status));
-                const applicantNames = [
-                  ...pendingMembers.map((m) => m.user?.fullName),
-                  ...metrics.pendingSuperAdmins.map((a) => a.fullName),
-                ];
+                const nextMember = view.memberships.find((member) =>
+                  ['APPLIED', 'PENDING_REVIEW'].includes(member.status),
+                );
                 const totalPending = metrics.pendingMemberships + metrics.pendingSuperAdminCount;
-                const shownAvatars = Math.min(Math.max(metrics.pendingMemberships, 0), 3);
-                const extraAvatars = Math.max(0, metrics.pendingMemberships - shownAvatars);
-                const walletPct = metrics.totalUsers > 0
-                  ? Math.min(100, Math.round((metrics.totalUniversalWallets / metrics.totalUsers) * 100))
-                  : 0;
+                const creditBalance = metrics.totalBalanceCredits.toLocaleString('en-IN', {
+                  maximumFractionDigits: 2,
+                });
                 const openMembershipsQueue = () => {
                   changeTab(tenant === 'GLOBAL' ? 'organizations' : 'memberships');
                   if (tenant !== 'GLOBAL') setStatus('APPLIED');
                 };
 
-                const peopleRows: {
-                  key: string;
-                  name: string;
-                  subtitle: string;
-                  initialsText: string;
-                  onAction: () => void;
-                }[] = [
-                  ...metrics.pendingSuperAdmins.slice(0, 2).map((applicant) => ({
-                    key: `sa-${applicant.membershipId}`,
-                    name: applicant.fullName ?? phone(applicant.phoneE164 ?? undefined) ?? 'Super Admin applicant',
-                    subtitle: `Admin approval · ${applicant.organizationName ?? 'Municipality'}`,
-                    initialsText: initials(applicant.fullName),
-                    onAction: () => {
-                      setTenant(applicant.organizationId);
-                      changeTab('memberships');
-                      void review({ id: applicant.membershipId, organizationId: applicant.organizationId });
-                    },
-                  })),
-                  ...pendingMembers.slice(0, 3).map((member) => ({
-                    key: `mem-${member.id}`,
-                    name: member.user?.fullName ?? phone(member.user?.phoneE164) ?? 'Member applicant',
-                    subtitle: `${member.requestedRole ? label(member.requestedRole) : 'Membership'} · Pending review`,
-                    initialsText: initials(member.user?.fullName),
-                    onAction: () => {
-                      changeTab('memberships');
-                      setStatus('APPLIED');
-                      void review({ id: member.id, organizationId: member.organizationId });
-                    },
-                  })),
-                ].slice(0, 3);
+                return (
+                  <>
+                    <div className="ov-hero-row" aria-label="Dashboard totals" role="group">
+                      <button
+                        type="button"
+                        className="ov-hero-card"
+                        data-priority={metrics.pendingMemberships > 0 || undefined}
+                        onClick={openMembershipsQueue}
+                        disabled={pending}
+                      >
+                        <span className="ov-metric-head">
+                          <span className="ov-icon"><Icon name="memberships" size={18} /></span>
+                          <span>Pending memberships</span>
+                          <Icon name="arrowRight" className="ov-card-arrow" size={16} />
+                        </span>
+                        <strong className="ov-metric-value">{metrics.pendingMemberships.toLocaleString('en-IN')}</strong>
+                        <span className="ov-metric-detail">
+                          {tenant === 'GLOBAL' ? 'Choose a municipality to review' : 'Applications awaiting verification'}
+                        </span>
+                      </button>
 
-                return <>
-                  <div className="ov-hero-row">
-                    <button
-                      type="button"
-                      className={`ov-hero-card ov-hero-primary${metrics.pendingMemberships > 0 ? ' is-urgent' : ''}`}
-                      onClick={openMembershipsQueue}
-                    >
-                      <span className="ov-hero-orbits" aria-hidden="true" />
-                      <div className="ov-hero-top">
-                        <span className="ov-live-pill">
-                          <i aria-hidden="true" />
-                          {metrics.pendingMemberships > 0 ? 'Action needed' : 'Queue clear'}
+                      <section className="ov-hero-card" aria-label="Time credits">
+                        <span className="ov-metric-head">
+                          <span className="ov-icon"><Icon name="wallet" size={18} /></span>
+                          <span>Time credits</span>
                         </span>
-                        <span className="ov-hero-scope-group">
-                          <span className="ov-hero-scope">{selectedOrg ? selectedOrg.name : 'All orgs'}</span>
-                          <span className="ov-launch-circle" aria-hidden="true">
-                            <Icon name="arrowRight" size={14} />
-                          </span>
+                        <strong className="ov-metric-value">{creditBalance}<small>hrs</small></strong>
+                        <span className="ov-metric-detail">
+                          {metrics.totalUniversalWallets.toLocaleString('en-IN')} wallets in the universal ledger
                         </span>
-                      </div>
+                      </section>
 
-                      <div className="ov-primary-center">
-                        <strong className="ov-hero-value">
-                          {metrics.pendingMemberships.toLocaleString('en-IN')}
-                        </strong>
-                        <span className="ov-primary-titles">
-                          <strong>Pending memberships</strong>
-                          <small>{tenant === 'GLOBAL' ? 'Choose a municipality to review' : 'Applications awaiting verification'}</small>
+                      <button
+                        type="button"
+                        className="ov-hero-card"
+                        onClick={() => changeTab('organizations')}
+                        disabled={pending}
+                      >
+                        <span className="ov-metric-head">
+                          <span className="ov-icon"><Icon name="organizations" size={18} /></span>
+                          <span>Community members</span>
+                          <Icon name="arrowRight" className="ov-card-arrow" size={16} />
                         </span>
-                      </div>
-
-                      <div className="ov-hero-dock">
-                        {metrics.pendingMemberships > 0 ? (
-                          <span className="ov-dock-left">
-                            <span className="ov-avatar-stack" aria-hidden="true">
-                              {Array.from({ length: shownAvatars }, (_, index) => (
-                                <span key={index} className="ov-stack-circle" data-tone={index}>
-                                  {initials(applicantNames[index]) || <Icon name="user" size={13} />}
-                                </span>
-                              ))}
-                              <span className="ov-stack-circle ov-stack-plus">
-                                {extraAvatars > 0 ? `+${extraAvatars}` : '+'}
-                              </span>
-                            </span>
-                            <span className="ov-dock-caption">
-                              {metrics.pendingMemberships === 1 ? '1 applicant' : `${metrics.pendingMemberships} applicants`}
-                            </span>
-                          </span>
-                        ) : (
-                          <span className="ov-hero-calm">No pending applications</span>
-                        )}
-                        <span className="ov-hero-chip">
-                          {metrics.pendingMemberships > 0 ? 'Review →' : 'Open'}
+                        <strong className="ov-metric-value">{metrics.totalUsers.toLocaleString('en-IN')}</strong>
+                        <span className="ov-metric-detail">
+                          {metrics.activeOrganizations.toLocaleString('en-IN')} of {metrics.totalOrganizations.toLocaleString('en-IN')} municipalities active
                         </span>
-                      </div>
-                    </button>
-
-                    <div className="ov-hero-card ov-hero-surface">
-                      <div className="ov-hero-top">
-                        <span className="ov-hero-label">Time credits</span>
-                        <span className="ov-hero-mini-icon">
-                          <Icon name="clock" size={16} />
-                        </span>
-                      </div>
-                      <div className="ov-hero-inline-val">
-                        <strong className="ov-hero-value">
-                          {metrics.totalBalanceCredits.toLocaleString('en-IN', { maximumFractionDigits: 2 })}
-                        </strong>
-                        <span>hrs</span>
-                      </div>
-                      <div className="ov-progress-block">
-                        <div className="ov-progress-labels">
-                          <strong>Universal ledger</strong>
-                          <span>{metrics.totalUniversalWallets.toLocaleString('en-IN')} wallets</span>
-                        </div>
-                        <div className="ov-segments" aria-hidden="true">
-                          <span className="is-filled" />
-                          <span className={metrics.totalBalanceCredits > 0 ? 'is-accent' : ''} />
-                          <span className={walletPct >= 100 && metrics.totalUniversalWallets > 0 ? 'is-soft' : ''} />
-                        </div>
-                      </div>
+                      </button>
                     </div>
 
-                    <CommunitySnapshot
-                      users={metrics.totalUsers}
-                      wallets={metrics.totalUniversalWallets}
-                      credits={metrics.totalBalanceCredits}
-                      activeOrganizations={metrics.activeOrganizations}
-                    />
-                  </div>
+                    <div className="ov-main-row">
+                      <ActivityTrend points={metrics.activityTrend} />
 
-                  <div className="ov-main-row">
-                    <ActivityTrend
-                      points={metrics.activityTrend}
-                      totalCredits={metrics.totalBalanceCredits}
-                      totalUsers={metrics.totalUsers}
-                    />
+                      <section className="ov-card ov-nr-card" aria-labelledby="ov-queue-title">
+                        <header className="ov-section-head">
+                          <div>
+                            <h2 id="ov-queue-title">Needs review</h2>
+                            <p>{totalPending > 0 ? `${totalPending} awaiting review` : 'No outstanding reviews'}</p>
+                          </div>
+                        </header>
 
-                    <section className="ov-card ov-nr-card" aria-labelledby="ov-queue-title">
-                      <header className="ov-nr-head">
-                        <div>
-                          <h2 id="ov-queue-title">Needs Review</h2>
-                          <p>
-                            {totalPending > 0
-                              ? `${totalPending} ${totalPending === 1 ? 'item' : 'items'} in verification queue`
-                              : 'Queue & verification summary'}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          className="ov-nr-more"
-                          title="Open review queue"
-                          aria-label="Open review queue"
-                          onClick={openMembershipsQueue}
-                        >
-                          •••
+                        <ul className="ov-review-list">
+                          <li>
+                            <button
+                              className="ov-nr-row"
+                              type="button"
+                              disabled={pending}
+                              onClick={() => {
+                                if (!nextMember) {
+                                  openMembershipsQueue();
+                                  return;
+                                }
+                                changeTab('memberships');
+                                setStatus('APPLIED');
+                                void review({ id: nextMember.id, organizationId: nextMember.organizationId });
+                              }}
+                            >
+                              <span className="ov-icon"><Icon name="memberships" size={18} /></span>
+                              <span className="ov-review-copy">
+                                <strong>Member applications</strong>
+                                <small>{nextMember
+                                  ? nextMember.user?.fullName ?? 'Review next applicant'
+                                  : 'Open membership queue'}</small>
+                              </span>
+                              <strong className="ov-review-count">{metrics.pendingMemberships.toLocaleString('en-IN')}</strong>
+                            </button>
+                          </li>
+                          <li>
+                            <button
+                              className="ov-nr-row"
+                              type="button"
+                              disabled={!nextApproval || pending}
+                              onClick={() => {
+                                if (!nextApproval) return;
+                                setTenant(nextApproval.organizationId);
+                                changeTab('memberships');
+                                void review({ id: nextApproval.membershipId, organizationId: nextApproval.organizationId });
+                              }}
+                            >
+                              <span className="ov-icon"><Icon name="user" size={18} /></span>
+                              <span className="ov-review-copy">
+                                <strong>Super Admin approvals</strong>
+                                <small>{nextApproval
+                                  ? nextApproval.fullName ?? nextApproval.organizationName ?? 'Review next approver'
+                                  : 'No pending approvals'}</small>
+                              </span>
+                              <strong className="ov-review-count">{metrics.pendingSuperAdminCount.toLocaleString('en-IN')}</strong>
+                            </button>
+                          </li>
+                        </ul>
+
+                        <button type="button" className="ov-pill-btn" onClick={openMembershipsQueue} disabled={pending}>
+                          Open review queue <Icon name="arrowRight" size={14} />
                         </button>
-                      </header>
-
-                      <div className="ov-nr-summary" role="group" aria-label="Queue totals">
-                        <div>
-                          <span>Pending</span>
-                          <strong>{metrics.pendingMemberships.toLocaleString('en-IN')}</strong>
-                        </div>
-                        <div>
-                          <span>Admin</span>
-                          <strong>{metrics.pendingSuperAdminCount.toLocaleString('en-IN')}</strong>
-                        </div>
-                        <div>
-                          <span>Verified</span>
-                          <strong>{metrics.totalUniversalWallets.toLocaleString('en-IN')}</strong>
-                        </div>
-                      </div>
-
-                      <ol className="ov-nr-bars" role="list">
-                        <li>
-                          <button
-                            type="button"
-                            className="ov-nr-row"
-                            onClick={() => (peopleRows[0] ? peopleRows[0].onAction() : openMembershipsQueue())}
-                          >
-                            <div className="ov-nr-row-top">
-                              <span className="ov-nr-idx">1</span>
-                              <span className="ov-nr-label">Pending memberships</span>
-                              <strong className="ov-nr-val">{metrics.pendingMemberships.toLocaleString('en-IN')}</strong>
-                            </div>
-                            <p className="ov-nr-desc">
-                              {peopleRows[0]
-                                ? `Next in queue: ${peopleRows[0].name} · ${peopleRows[0].subtitle}`
-                                : tenant === 'GLOBAL'
-                                  ? 'Select a municipality to inspect and approve member applications.'
-                                  : 'Member applications waiting for coordinator verification.'}
-                            </p>
-                            <span className="ov-nr-track" aria-hidden="true">
-                              <span
-                                className="ov-nr-fill is-teal"
-                                style={{
-                                  width: `${metrics.pendingMemberships > 0 ? Math.min(92, Math.max(38, metrics.pendingMemberships * 28)) : 16}%`,
-                                }}
-                              />
-                            </span>
-                          </button>
-                        </li>
-
-                        <li>
-                          <button
-                            type="button"
-                            className="ov-nr-row"
-                            disabled={!nextApproval || pending}
-                            onClick={() => {
-                              if (!nextApproval) return;
-                              setTenant(nextApproval.organizationId);
-                              changeTab('memberships');
-                              void review({ id: nextApproval.membershipId, organizationId: nextApproval.organizationId });
-                            }}
-                          >
-                            <div className="ov-nr-row-top">
-                              <span className="ov-nr-idx">2</span>
-                              <span className="ov-nr-label">Super Admin approvals</span>
-                              <strong className="ov-nr-val">{metrics.pendingSuperAdminCount.toLocaleString('en-IN')}</strong>
-                            </div>
-                            <p className="ov-nr-desc">
-                              {nextApproval
-                                ? `Awaiting approval for ${nextApproval.fullName ?? nextApproval.organizationName ?? 'applicant'}.`
-                                : 'Dual-control elevated role requests across municipalities.'}
-                            </p>
-                            <span className="ov-nr-track" aria-hidden="true">
-                              <span
-                                className="ov-nr-fill is-purple"
-                                style={{
-                                  width: `${metrics.pendingSuperAdminCount > 0 ? Math.min(88, Math.max(34, metrics.pendingSuperAdminCount * 30)) : 22}%`,
-                                }}
-                              />
-                            </span>
-                          </button>
-                        </li>
-
-                        <li>
-                          <button
-                            type="button"
-                            className="ov-nr-row"
-                            onClick={() => changeTab('organizations')}
-                          >
-                            <div className="ov-nr-row-top">
-                              <span className="ov-nr-idx">3</span>
-                              <span className="ov-nr-label">Active municipalities</span>
-                              <strong className="ov-nr-val">{metrics.activeOrganizations.toLocaleString('en-IN')}</strong>
-                            </div>
-                            <p className="ov-nr-desc">
-                              Verified municipalities connected to the universal time-credit ledger.
-                            </p>
-                            <span className="ov-nr-track" aria-hidden="true">
-                              <span
-                                className="ov-nr-fill is-indigo"
-                                style={{
-                                  width: `${metrics.totalOrganizations > 0 ? Math.max(32, Math.round((metrics.activeOrganizations / metrics.totalOrganizations) * 78)) : 18}%`,
-                                }}
-                              />
-                            </span>
-                          </button>
-                        </li>
-                      </ol>
-                    </section>
-                  </div>
-
-                  <div className="ov-card ov-spark-strip" role="group" aria-label="Platform highlights">
-                    {([
-                      {
-                        key: 'users',
-                        badge: `${walletPct}%`,
-                        value: metrics.totalUsers.toLocaleString('en-IN'),
-                        caption: 'Registered users',
-                        tone: 'pink',
-                        stroke: '#d946ef',
-                        curve: 'M2,24 C16,8 28,8 40,18 C52,28 62,28 74,16 C84,7 94,14 106,24',
-                        onClick: undefined,
-                      },
-                      {
-                        key: 'credits',
-                        badge: 'hrs',
-                        value: metrics.totalBalanceCredits.toLocaleString('en-IN', { maximumFractionDigits: 2 }),
-                        caption: 'Time credits',
-                        tone: 'amber',
-                        stroke: '#f59e0b',
-                        curve: 'M2,18 C16,26 28,24 42,16 C56,9 68,26 82,14 C92,8 100,10 106,12',
-                        onClick: undefined,
-                      },
-                      {
-                        key: 'wallets',
-                        badge: '100%',
-                        value: metrics.totalUniversalWallets.toLocaleString('en-IN'),
-                        caption: 'Time wallets',
-                        tone: 'emerald',
-                        stroke: '#10b981',
-                        curve: 'M2,20 C16,29 28,22 42,14 C56,16 68,6 82,14 C92,22 100,14 106,10',
-                        onClick: undefined,
-                      },
-                      {
-                        key: 'orgs',
-                        badge: `${metrics.activeOrganizations}/${metrics.totalOrganizations}`,
-                        value: metrics.totalOrganizations.toLocaleString('en-IN'),
-                        caption: metrics.totalOrganizations === 1 ? 'Municipality' : 'Municipalities',
-                        tone: 'blue',
-                        stroke: '#3b82f6',
-                        curve: 'M2,22 C16,8 28,12 42,20 C56,22 68,28 82,14 C92,8 100,16 106,22',
-                        onClick: () => changeTab('organizations'),
-                      },
-                    ] as const).map((cell) => {
-                      const inner = (
-                        <>
-                          <span className="ov-spark-meta">
-                            <span className={`ov-spark-badge is-${cell.tone}`}>{cell.badge}</span>
-                            <strong>{cell.value}</strong>
-                            <small>{cell.caption}</small>
-                          </span>
-                          <svg className="ov-spark-svg" width="108" height="34" viewBox="0 0 108 34" aria-hidden="true">
-                            <defs>
-                              <linearGradient id={`ovSpark-${cell.key}`} x1="0" y1="0" x2="0" y2="1">
-                                <stop offset="0%" stopColor={cell.stroke} stopOpacity="0.22" />
-                                <stop offset="100%" stopColor={cell.stroke} stopOpacity="0.0" />
-                              </linearGradient>
-                            </defs>
-                            <path d={`${cell.curve} L106,34 L2,34 Z`} fill={`url(#ovSpark-${cell.key})`} />
-                            <path d={cell.curve} fill="none" stroke={cell.stroke} strokeWidth="2.1" strokeLinecap="round" />
-                          </svg>
-                        </>
-                      );
-                      return cell.onClick ? (
-                        <button key={cell.key} type="button" className="ov-spark-cell is-clickable" onClick={cell.onClick}>
-                          {inner}
-                        </button>
-                      ) : (
-                        <div key={cell.key} className="ov-spark-cell">
-                          {inner}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </>;
+                      </section>
+                    </div>
+                  </>
+                );
               })()}
 
               <section className="ov-card ov-activity-card" aria-labelledby="activity-title">
@@ -2603,27 +2883,84 @@ export default function AdminDashboard(): React.JSX.Element {
                 onExpired={expired}
               />
             ))}
-          {tab === 'operations' && (
+          {(tab === 'skills' || tab === 'operations') && (
             <ServiceOperations
-              key={tenant}
+              key={`skills-${tenant}`}
+              mode="skills"
               organizationId={tenant === 'GLOBAL' ? null : tenant}
               organizations={organizations}
               onSelectOrganization={changeScope}
-              bookings={tenant === 'GLOBAL' ? null : (
-                <CoordinatorRequests
-                  viewerId={profile.id}
-                  organizationId={tenant}
-                  revision={revision}
-                  pending={pending}
-                  openAction={openAction}
-                  onExpired={expired}
-                />
-              )}
               isGlobal={isGlobal}
               dashboardRevision={revision}
               onError={handleOperationsError}
             />
           )}
+          {tab === 'beneficiaries' && (
+            <ServiceOperations
+              key={`beneficiaries-${tenant}`}
+              mode="beneficiaries"
+              organizationId={tenant === 'GLOBAL' ? null : tenant}
+              organizations={organizations}
+              onSelectOrganization={changeScope}
+              isGlobal={isGlobal}
+              dashboardRevision={revision}
+              onError={handleOperationsError}
+            />
+          )}
+          {tab === 'wards' &&
+            (tenant === 'GLOBAL' ? (
+              <section className="na-org-picker-card" aria-labelledby="wards-picker-title">
+                <div className="na-picker-head">
+                  <span className="na-picker-icon" aria-hidden="true">
+                    <Icon name="organizations" size={20} />
+                  </span>
+                  <div>
+                    <h2 id="wards-picker-title">Select a municipality to manage Wards &amp; Zones</h2>
+                    <p>
+                      Choose an organization below to manage its ward directory, NOC signatories, and operational zones.
+                    </p>
+                  </div>
+                </div>
+                {organizations.length > 0 ? (
+                  <div className="na-picker-grid">
+                    {organizations.map((org) => (
+                      <button
+                        key={org.id}
+                        type="button"
+                        className="na-picker-item"
+                        onClick={() => changeScope(org.id)}
+                      >
+                        <span className="na-picker-mark" aria-hidden="true">
+                          <Icon name="organizations" size={18} />
+                        </span>
+                        <span className="na-picker-copy">
+                          <strong>{org.name}</strong>
+                          <small>
+                            {org.district} · {org.code}
+                          </small>
+                        </span>
+                        <span className="na-picker-cta">
+                          Manage wards <Icon name="arrowRight" size={14} />
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="help-text">No municipalities registered yet.</p>
+                )}
+              </section>
+            ) : (
+              <WardsZonesExplorer
+                key={`wards-explorer-${tenant}`}
+                organizationId={tenant}
+                organizationName={selectedOrg?.name ?? 'Municipality'}
+                canEdit={isGlobal || localRoles.includes('MUNICIPALITY_ADMIN')}
+                revision={revision}
+                pending={pending}
+                openAction={openAction}
+                onExpired={expired}
+              />
+            ))}
           {tab === 'organizations' && (managed || wardsFor) && (
             <div className="org-subview-shell">
               <div className="na-card org-subview-bar">
@@ -3600,146 +3937,112 @@ export default function AdminDashboard(): React.JSX.Element {
                 </section>
               ) : (
                 <>
-                  {/* Row 1: Interactive Memberships Summary KPI Cards */}
-                  <div className="coordinator-kpi-row">
+                  {/* Compact 4-Stat Flush Hairline Strip */}
+                  <div className="pw-stat-strip" role="group" aria-label="Membership summary">
                     <button
                       type="button"
-                      className="modern-kpi-card kpi-tone-blue org-kpi-btn"
-                      style={
-                        {
-                          '--kpi-color': '#2f63e6',
-                          '--kpi-glow': 'rgba(47, 99, 230, 0.10)',
-                        } as React.CSSProperties
-                      }
+                      className={`pw-stat-cell ${status === '' && !memberVerifiedOnly ? 'is-selected' : ''}`}
                       onClick={() => {
                         setStatus('');
                         setMemberVerifiedOnly(false);
                         setOffset(0);
                       }}
                     >
-                      <div className="kpi-card-header">
-                        <span className="kpi-card-label">Total Members</span>
-                        <div className="kpi-card-icon" aria-hidden="true">
-                          <Icon name="users" size={18} />
-                        </div>
-                      </div>
-                      <div className="kpi-card-body">
-                        <strong className="kpi-card-value">{view.total.toLocaleString('en-IN')}</strong>
-                      </div>
-                      <div className="kpi-card-footer">
-                        <span className="kpi-card-pill">
-                          <span className="kpi-pill-dot" aria-hidden="true" />
-                          {selectedOrg?.name ?? 'Registered in chapter'}
-                        </span>
-                      </div>
+                      <span className="pw-stat-label">Total members</span>
+                      <strong className="pw-stat-value">{view.total.toLocaleString('en-IN')}</strong>
                     </button>
 
                     <button
                       type="button"
-                      className="modern-kpi-card kpi-tone-amber org-kpi-btn"
-                      style={
-                        {
-                          '--kpi-color': '#d97706',
-                          '--kpi-glow': 'rgba(217, 119, 6, 0.10)',
-                        } as React.CSSProperties
-                      }
+                      className={`pw-stat-cell is-amber ${status === 'APPLIED' ? 'is-selected' : ''}`}
                       onClick={() => {
                         setStatus(status === 'APPLIED' ? '' : 'APPLIED');
                         setOffset(0);
                       }}
                     >
-                      <div className="kpi-card-header">
-                        <span className="kpi-card-label">Awaiting Review</span>
-                        <div className="kpi-card-icon" aria-hidden="true">
-                          <Icon name="clock" size={18} />
-                        </div>
-                      </div>
-                      <div className="kpi-card-body">
-                        <strong className="kpi-card-value">
-                          {pendingMembersOnPage.toLocaleString('en-IN')}
-                        </strong>
-                      </div>
-                      <div className="kpi-card-footer">
-                        <span className="kpi-card-pill">
-                          <span className="kpi-pill-dot" aria-hidden="true" />
-                          {pendingMembersOnPage > 0
-                            ? 'Click to review applications →'
-                            : 'No pending applications on page'}
-                        </span>
-                      </div>
+                      <span className="pw-stat-label">Awaiting review</span>
+                      <strong className="pw-stat-value">{pendingMembersOnPage.toLocaleString('en-IN')}</strong>
                     </button>
 
                     <button
                       type="button"
-                      className="modern-kpi-card kpi-tone-emerald org-kpi-btn"
-                      style={
-                        {
-                          '--kpi-color': '#16a34a',
-                          '--kpi-glow': 'rgba(22, 163, 74, 0.10)',
-                        } as React.CSSProperties
-                      }
+                      className={`pw-stat-cell is-emerald ${status === 'APPROVED' ? 'is-selected' : ''}`}
                       onClick={() => {
                         setStatus(status === 'APPROVED' ? '' : 'APPROVED');
                         setOffset(0);
                       }}
                     >
-                      <div className="kpi-card-header">
-                        <span className="kpi-card-label">Active Members</span>
-                        <div className="kpi-card-icon" aria-hidden="true">
-                          <Icon name="check" size={18} />
-                        </div>
-                      </div>
-                      <div className="kpi-card-body">
-                        <strong className="kpi-card-value">
-                          {activeMembersOnPage.toLocaleString('en-IN')}
-                        </strong>
-                      </div>
-                      <div className="kpi-card-footer">
-                        <span className="kpi-card-pill">
-                          <span className="kpi-pill-dot" aria-hidden="true" />
-                          Approved &amp; active on page
-                        </span>
-                      </div>
+                      <span className="pw-stat-label">Active members</span>
+                      <strong className="pw-stat-value">{activeMembersOnPage.toLocaleString('en-IN')}</strong>
                     </button>
 
                     <button
                       type="button"
-                      className="modern-kpi-card kpi-tone-purple org-kpi-btn"
-                      style={
-                        {
-                          '--kpi-color': '#7c3aed',
-                          '--kpi-glow': 'rgba(124, 58, 237, 0.10)',
-                        } as React.CSSProperties
-                      }
-                      onClick={() => setMemberVerifiedOnly((v) => !v)}
+                      className={`pw-stat-cell is-blue ${pendingSkillsModalOpen ? 'is-selected' : ''}`}
+                      onClick={() => setPendingSkillsModalOpen(true)}
                     >
-                      <div className="kpi-card-header">
-                        <span className="kpi-card-label">ID Verified</span>
-                        <div className="kpi-card-icon" aria-hidden="true">
-                          <Icon name="safety" size={18} />
-                        </div>
-                      </div>
-                      <div className="kpi-card-body">
-                        <strong className="kpi-card-value">
-                          {verifiedMembersOnPage.toLocaleString('en-IN')}
-                        </strong>
-                      </div>
-                      <div className="kpi-card-footer">
-                        <span className="kpi-card-pill">
-                          <span className="kpi-pill-dot" aria-hidden="true" />
-                          {memberVerifiedOnly ? 'Showing verified only ✓' : 'Government ID verified'}
-                        </span>
-                      </div>
+                      <span className="pw-stat-label">Pending skills</span>
+                      <strong className="pw-stat-value">{pendingSkillReviews.toLocaleString('en-IN')}</strong>
                     </button>
                   </div>
 
-                  {/* Row 2: One-Click Status Strip & Smart Filter Bar */}
-                  <div className="na-card sc-filter-card">
-                    <div className="sc-category-strip" role="group" aria-label="Filter memberships by status">
+                  {pendingSkillsModalOpen && (
+                    <div
+                      className="pw-modal-backdrop"
+                      role="presentation"
+                      onClick={(event) => {
+                        if (event.target === event.currentTarget) setPendingSkillsModalOpen(false);
+                      }}
+                    >
+                      <div
+                        className="pw-modal"
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="pending-skills-modal-title"
+                      >
+                        <header className="pw-modal-head">
+                          <div className="pw-modal-head-left">
+                            <div className="pw-modal-avatar" aria-hidden="true">
+                              <Icon name="check" size={18} />
+                            </div>
+                            <div className="pw-modal-title-block">
+                              <h2 id="pending-skills-modal-title">Skill Reviews</h2>
+                              <span className="pw-modal-sub">
+                                Approve pending mobile skill requests or update a volunteer&apos;s skill manually.
+                              </span>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => setPendingSkillsModalOpen(false)}
+                          >
+                            Close
+                          </button>
+                        </header>
+                        <div className="pw-modal-body">
+                          <ServiceOperations
+                            key={`skills-modal-${tenant}`}
+                            mode="skills"
+                            organizationId={tenant === 'GLOBAL' ? null : tenant}
+                            organizations={organizations}
+                            onSelectOrganization={changeScope}
+                            isGlobal={isGlobal}
+                            dashboardRevision={revision}
+                            onError={handleOperationsError}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Single-Row Compact Filter Toolbar */}
+                  <div className="pw-filter-bar">
+                    <div className="pw-status-pills" role="group" aria-label="Filter memberships by status">
                       {[
-                        { value: '', text: 'All members' },
+                        { value: '', text: 'All' },
                         { value: 'APPLIED', text: 'Applied' },
-                        { value: 'PENDING_REVIEW', text: 'Pending review' },
+                        { value: 'PENDING_REVIEW', text: 'Pending' },
                         { value: 'APPROVED', text: 'Approved' },
                         { value: 'REJECTED', text: 'Rejected' },
                         { value: 'SUSPENDED', text: 'Suspended' },
@@ -3747,7 +4050,7 @@ export default function AdminDashboard(): React.JSX.Element {
                         <button
                           key={item.value || 'ALL'}
                           type="button"
-                          className="sc-cat-pill"
+                          className="pw-pill-btn"
                           disabled={pending}
                           aria-pressed={status === item.value}
                           onClick={() => {
@@ -3760,279 +4063,249 @@ export default function AdminDashboard(): React.JSX.Element {
                       ))}
                     </div>
 
-                    <div className="sc-filter-controls">
-                      <div className="sc-search-box">
-                        <Icon name="search" size={16} />
+                    <div className="pw-filter-right">
+                      <div className="pw-search-wrap">
+                        <Icon name="search" size={14} />
                         <input
                           type="search"
                           aria-label="Search memberships"
-                          placeholder="Search by member name, membership number, or phone…"
+                          placeholder="Name, #ID, or phone…"
                           value={searchText}
                           onChange={(event) => setSearchText(event.target.value)}
                         />
                         {searchText && (
                           <button
                             type="button"
-                            className="sc-clear-icon"
+                            className="pw-clear-x"
                             title="Clear search"
                             aria-label="Clear search"
                             onClick={() => setSearchText('')}
                           >
-                            <Icon name="close" size={14} />
+                            <Icon name="close" size={13} />
                           </button>
                         )}
                       </div>
 
-                      <div className="sc-dropdown-group">
-                        <select
-                          className="form-input"
-                          aria-label="Filter by role"
-                          value={memberRoleFilter}
-                          onChange={(e) => setMemberRoleFilter(e.target.value)}
+                      <select
+                        className="pw-select"
+                        aria-label="Filter by role"
+                        value={memberRoleFilter}
+                        onChange={(e) => setMemberRoleFilter(e.target.value)}
+                      >
+                        <option value="ALL">All roles</option>
+                        <option value="VOLUNTEER">Volunteer</option>
+                        <option value="BENEFICIARY">Beneficiary</option>
+                        <option value="COORDINATOR">Coordinator</option>
+                        <option value="MUNICIPALITY_ADMIN">Municipality Admin</option>
+                        <option value="NONE">No role</option>
+                      </select>
+
+                      <select
+                        className="pw-select"
+                        aria-label="Filter by NOC status"
+                        value={memberNocFilter}
+                        onChange={(e) => setMemberNocFilter(e.target.value)}
+                      >
+                        <option value="ALL">All NOC</option>
+                        <option value="APPROVED">NOC accepted</option>
+                        <option value="PENDING">NOC pending</option>
+                        <option value="REJECTED">NOC rejected</option>
+                        <option value="NONE">No NOC</option>
+                      </select>
+
+                      {hasMemberFilters && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => {
+                            setStatus('');
+                            setSearchText('');
+                            setMemberRoleFilter('ALL');
+                            setMemberNocFilter('ALL');
+                            setMemberVerifiedOnly(false);
+                            setOffset(0);
+                          }}
                         >
-                          <option value="ALL">All active roles</option>
-                          <option value="VOLUNTEER">Volunteer</option>
-                          <option value="BENEFICIARY">Beneficiary</option>
-                          <option value="COORDINATOR">Coordinator</option>
-                          <option value="MUNICIPALITY_ADMIN">Municipality Admin</option>
-                          <option value="NONE">No active role</option>
-                        </select>
+                          Reset
+                        </button>
+                      )}
 
-                        <select
-                          className="form-input"
-                          aria-label="Filter by NOC status"
-                          value={memberNocFilter}
-                          onChange={(e) => setMemberNocFilter(e.target.value)}
-                        >
-                          <option value="ALL">All ward NOC states</option>
-                          <option value="APPROVED">NOC accepted</option>
-                          <option value="PENDING">NOC waiting for review</option>
-                          <option value="REJECTED">NOC rejected</option>
-                          <option value="NONE">No NOC uploaded</option>
-                        </select>
-
-                        {hasMemberFilters && (
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            onClick={() => {
-                              setStatus('');
-                              setSearchText('');
-                              setMemberRoleFilter('ALL');
-                              setMemberNocFilter('ALL');
-                              setMemberVerifiedOnly(false);
-                              setOffset(0);
-                            }}
-                          >
-                            Reset
-                          </button>
-                        )}
-                      </div>
-
-                      <span className="sc-match-count">
-                        Showing <strong>{filteredMemberships.length}</strong> of{' '}
-                        {view.total.toLocaleString('en-IN')}
+                      <span className="pw-count-meta">
+                        <strong>{filteredMemberships.length}</strong>/{view.total.toLocaleString('en-IN')}
                       </span>
                     </div>
                   </div>
 
-                  {/* Row 3: Memberships Directory Table */}
-                  <div className="table-container glass-panel modern-table-container">
-                    <table className="custom-table mbr-table">
-                      <thead>
-                        <tr>
-                          <th style={{ width: '27%' }}>Member</th>
-                          <th style={{ width: '16%' }}>Member ID &amp; Intent</th>
-                          <th style={{ width: '19%' }}>Ward &amp; NOC</th>
-                          <th style={{ width: '16%' }}>Active Roles</th>
-                          <th style={{ width: '11%' }}>Status</th>
-                          <th style={{ width: '11%', textAlign: 'right' }}>Action</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {filteredMemberships.map((member) => {
-                          const isPendingReview = ['APPLIED', 'PENDING_REVIEW'].includes(
-                            member.status,
-                          );
-                          const isApproved = member.status === 'APPROVED';
-                          const statusTone = isApproved
-                            ? 'is-active'
-                            : isPendingReview
-                              ? 'is-paused'
-                              : member.status === 'SUSPENDED'
-                                ? 'is-inactive'
-                                : 'is-draft';
-                          const activeRoles = member.roleGrants.filter(
-                            (grant) => grant.status === 'ACTIVE',
-                          );
-                          const pendingRoles = member.roleGrants.filter(
-                            (grant) => grant.status === 'PENDING_APPROVAL',
-                          );
-                          const isIdVerified =
-                            member.user?.verifiedIdentity?.verificationStatus === 'VERIFIED';
-                          const nocTone =
-                            member.nocStatus === 'APPROVED'
-                              ? 'is-open'
-                              : member.nocStatus === 'PENDING'
-                                ? 'is-warn'
-                                : member.nocStatus === 'REJECTED'
-                                  ? 'is-danger'
-                                  : '';
+                  {/* Onboardly-Style Floating Rounded Member Rows with Profile Photos */}
+                  <div className="ob-list-wrap">
+                    <div className="ob-list-header" aria-hidden="true">
+                      <span>Member Name</span>
+                      <span>Ward &amp; NOC</span>
+                      <span>Role</span>
+                      <span>Status</span>
+                      <span style={{ textAlign: 'right' }}>Action</span>
+                    </div>
 
-                          return (
-                            <tr
-                              key={member.id}
-                              className="mbr-row"
-                              onClick={() => review(member)}
-                            >
-                              <td>
-                                <div className="mbr-identity">
-                                  <div
-                                    className={`mbr-avatar ${isApproved ? 'is-approved' : isPendingReview ? 'is-pending' : 'is-muted'}`}
-                                    aria-hidden="true"
-                                  >
-                                    {(
-                                      member.user?.fullName ||
-                                      member.membershipNumber ||
-                                      'M'
-                                    )[0]?.toUpperCase()}
-                                  </div>
-                                  <div className="mbr-identity-copy">
-                                    <div className="mbr-name-row">
-                                      <strong>
-                                        {member.user?.fullName || 'Applicant · Name pending'}
-                                      </strong>
-                                      {isIdVerified && (
-                                        <span className="mbr-verified-pill" title="Government ID Verified">
-                                          <Icon name="check" size={11} /> ID Verified
-                                        </span>
-                                      )}
-                                    </div>
-                                    <span className="mbr-phone mono">
-                                      {phone(member.user?.phoneE164) ?? 'Unknown phone'}
-                                    </span>
-                                  </div>
-                                </div>
-                              </td>
+                    <div className="ob-list-rows" role="list" aria-label="Organization members">
+                      {filteredMemberships.map((member) => {
+                        const isPendingReview = ['APPLIED', 'PENDING_REVIEW'].includes(
+                          member.status,
+                        );
+                        const isApproved = member.status === 'APPROVED';
+                        const avatarTone: 'approved' | 'pending' | 'muted' = isApproved
+                          ? 'approved'
+                          : isPendingReview
+                            ? 'pending'
+                            : 'muted';
+                        const activeRoles = member.roleGrants.filter(
+                          (grant) => grant.status === 'ACTIVE',
+                        );
+                        const pendingRoles = member.roleGrants.filter(
+                          (grant) => grant.status === 'PENDING_APPROVAL',
+                        );
+                        const primaryRole = activeRoles[0]?.role ?? pendingRoles[0]?.role ?? null;
+                        const extraRoleCount =
+                          Math.max(0, activeRoles.length + pendingRoles.length - 1);
+                        const nocClass =
+                          member.nocStatus === 'APPROVED'
+                            ? 'is-green'
+                            : member.nocStatus === 'PENDING'
+                              ? 'is-yellow'
+                              : 'is-red';
+                        const nocShort =
+                          member.nocStatus === 'APPROVED'
+                            ? 'Accepted'
+                            : member.nocStatus === 'PENDING'
+                              ? 'Pending'
+                              : member.nocStatus === 'REJECTED'
+                                ? 'Rejected'
+                                : 'Missing';
+                        const statusClass = isApproved
+                          ? 'is-green'
+                          : isPendingReview
+                            ? 'is-yellow'
+                            : 'is-red';
+                        const displayName = member.user?.fullName || 'Name pending';
 
-                              <td>
-                                <div className="mbr-id-cell">
-                                  {member.membershipNumber ? (
-                                    <code className="sc-code-tag">{member.membershipNumber}</code>
-                                  ) : (
-                                    <span className="mbr-unassigned">Pending number</span>
+                        return (
+                          <div
+                            key={member.id}
+                            role="listitem"
+                            tabIndex={0}
+                            className="ob-member-row"
+                            onClick={() => review(member)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                review(member);
+                              }
+                            }}
+                          >
+                            <div className="ob-col-member">
+                              <MemberAvatar
+                                organizationId={tenant}
+                                membershipId={member.id}
+                                photoVersion={member.user?.profilePhotoId}
+                                name={displayName}
+                                tone={avatarTone}
+                              />
+                              <div className="ob-member-copy">
+                                <div className="ob-member-name-line">
+                                  <strong>{displayName}</strong>
+                                  {member.membershipNumber && (
+                                    <code className="ob-member-num">#{member.membershipNumber}</code>
                                   )}
-                                  <small>
-                                    {member.requestedRole
-                                      ? `Joined as ${label(member.requestedRole)}`
-                                      : member.applicationDetails?.participationIntent === 'BOTH'
-                                        ? 'Give & receive help'
-                                        : member.applicationDetails?.participationIntent === 'HELP'
-                                          ? 'Requests help'
-                                          : 'Community member'}
-                                  </small>
                                 </div>
-                              </td>
-
-                              <td>
-                                <div className="mbr-ward-cell">
-                                  <strong>
-                                    {member.ward
-                                      ? `Ward ${member.ward.wardNumber}${member.ward.name ? ` · ${member.ward.name}` : ''}`
-                                      : 'No ward selected'}
-                                  </strong>
-                                  <span className={`mbr-noc-chip ${nocTone}`}>
-                                    <i aria-hidden="true" />
-                                    {member.nocStatus
-                                      ? `NOC ${NOC_STATUS[member.nocStatus].toLowerCase()}`
-                                      : 'No NOC uploaded'}
-                                  </span>
-                                </div>
-                              </td>
-
-                              <td>
-                                {activeRoles.length > 0 || pendingRoles.length > 0 ? (
-                                  <div className="mbr-roles-wrap">
-                                    {activeRoles.map((grant) => (
-                                      <span key={grant.id} className="sc-spec-chip is-skill">
-                                        {label(grant.role)}
-                                      </span>
-                                    ))}
-                                    {pendingRoles.map((grant) => (
-                                      <span key={grant.id} className="sc-spec-chip is-warn">
-                                        {label(grant.role)} (pending)
-                                      </span>
-                                    ))}
-                                  </div>
-                                ) : (
-                                  <span className="mbr-unassigned">No active role</span>
-                                )}
-                              </td>
-
-                              <td>
-                                <span className={`sc-status-pill ${statusTone}`}>
-                                  <i aria-hidden="true" /> {label(member.status)}
+                                <span className="ob-member-sub mono">
+                                  {phone(member.user?.phoneE164) ?? 'Unknown phone'}
                                 </span>
-                              </td>
-
-                              <td
-                                style={{ textAlign: 'right' }}
-                                onClick={(e) => e.stopPropagation()}
-                              >
-                                <button
-                                  type="button"
-                                  className={`btn btn-sm ${isPendingReview ? 'btn-primary' : 'btn-secondary'}`}
-                                  disabled={pending}
-                                  onClick={() => review(member)}
-                                >
-                                  {isPendingReview ? 'Review' : 'Manage'}
-                                </button>
-                              </td>
-                            </tr>
-                          );
-                        })}
-
-                        {!loading && !error && filteredMemberships.length === 0 && (
-                          <tr>
-                            <td colSpan={6} className="sc-proposals-empty-cell">
-                              <div className="sc-proposals-empty">
-                                <span className="sc-empty-icon" aria-hidden="true">
-                                  <Icon name="users" size={22} />
-                                </span>
-                                <strong>
-                                  {hasMemberFilters
-                                    ? 'No memberships match your current filters'
-                                    : 'No memberships in this municipality yet'}
-                                </strong>
-                                <p>
-                                  {hasMemberFilters
-                                    ? 'Try clearing your search query or switching back to All members.'
-                                    : 'When residents apply to join this chapter through the mobile app, their applications appear here for review.'}
-                                </p>
-                                {hasMemberFilters && (
-                                  <div className="sc-empty-actions">
-                                    <button
-                                      type="button"
-                                      className="btn btn-secondary btn-sm"
-                                      onClick={() => {
-                                        setStatus('');
-                                        setSearchText('');
-                                        setMemberRoleFilter('ALL');
-                                        setMemberNocFilter('ALL');
-                                        setMemberVerifiedOnly(false);
-                                        setOffset(0);
-                                      }}
-                                    >
-                                      Reset filters
-                                    </button>
-                                  </div>
-                                )}
                               </div>
-                            </td>
-                          </tr>
-                        )}
-                      </tbody>
-                    </table>
+                            </div>
+
+                            <div className="ob-col-timeline">
+                              <span
+                                className={`ob-tl-left ${member.ward ? '' : 'is-red'}`}
+                              >
+                                {member.ward ? `Ward ${member.ward.wardNumber}` : 'No ward'}
+                              </span>
+                              <span className="ob-tl-bridge" aria-hidden="true">
+                                <i className="ob-tl-dot" />
+                                <span className="ob-tl-line" />
+                                <span className="ob-tl-mid">NOC</span>
+                                <span className="ob-tl-line" />
+                                <i className="ob-tl-dot" />
+                              </span>
+                              <span className={`ob-tl-right ${nocClass}`}>{nocShort}</span>
+                            </div>
+
+                            <div className="ob-col-role">
+                              {primaryRole ? (
+                                <span className="ob-role-text">
+                                  <span className="ob-role-prefix">
+                                    {pendingRoles.length > 0 && activeRoles.length === 0
+                                      ? 'Req'
+                                      : 'TB'}
+                                  </span>
+                                  <strong>{label(primaryRole)}</strong>
+                                  {extraRoleCount > 0 && (
+                                    <span className="ob-role-more">+{extraRoleCount}</span>
+                                  )}
+                                </span>
+                              ) : (
+                                <span className="ob-role-prefix">No role yet</span>
+                              )}
+                            </div>
+
+                            <div className="ob-col-status">
+                              <span className={`ob-status-text ${statusClass}`}>
+                                <i aria-hidden="true" />
+                                {label(member.status)}
+                              </span>
+                            </div>
+
+                            <div
+                              className="ob-col-action"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <button
+                                type="button"
+                                className={`btn btn-sm ${isPendingReview ? 'btn-primary' : 'btn-secondary'}`}
+                                disabled={pending}
+                                onClick={() => review(member)}
+                              >
+                                {isPendingReview ? 'Review' : 'Manage'}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+
+                      {!loading && !error && filteredMemberships.length === 0 && (
+                        <div className="ob-member-row" style={{ display: 'flex', justifyContent: 'center', gap: 12 }}>
+                          <strong>
+                            {hasMemberFilters
+                              ? 'No members match these filters'
+                              : 'No members in this municipality yet'}
+                          </strong>
+                          {hasMemberFilters && (
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => {
+                                setStatus('');
+                                setSearchText('');
+                                setMemberRoleFilter('ALL');
+                                setMemberNocFilter('ALL');
+                                setMemberVerifiedOnly(false);
+                                setOffset(0);
+                              }}
+                            >
+                              Reset filters
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </>
               )}
@@ -4043,6 +4316,7 @@ export default function AdminDashboard(): React.JSX.Element {
                   (() => {
                     const m = detail.membership;
                     const isPendingApp = ['APPLIED', 'PENDING_REVIEW'].includes(m.status);
+                    const recoveryMember = m.membershipNumber || m.user?.phoneE164;
                     const isIdVerified =
                       m.user?.verifiedIdentity?.verificationStatus === 'VERIFIED';
                     const activeRoles = m.roleGrants.filter((grant) => grant.status === 'ACTIVE');
@@ -4064,14 +4338,15 @@ export default function AdminDashboard(): React.JSX.Element {
                             : 'is-draft';
 
                     return (
-                      <>
+                      <div
+                        className="pw-modal-backdrop"
+                        data-admin-theme={theme ?? 'light'}
+                        onClick={(event) => {
+                          if (event.target === event.currentTarget && !pending) setDetail(null);
+                        }}
+                      >
                         <div
-                          className="drawer-backdrop"
-                          onClick={() => !pending && setDetail(null)}
-                        />
-                        <aside
-                          className="drawer mbr-drawer"
-                          data-admin-theme={theme ?? 'light'}
+                          className="pw-modal"
                           role="dialog"
                           aria-modal="true"
                           aria-labelledby="membership-title"
@@ -4080,25 +4355,25 @@ export default function AdminDashboard(): React.JSX.Element {
                             if (event.key === 'Escape' && !pending) setDetail(null);
                           }}
                         >
-                          {/* Premium Hero Profile Header */}
-                          <div className="drawer-header mbr-drawer-header">
-                            <div className="mbr-hero-orb" aria-hidden="true" />
-                            <div className="membership-profile-summary">
-                              <span className="membership-profile-avatar">
-                                {(m.user?.fullName || m.membershipNumber || 'M')[0]?.toUpperCase()}
-                              </span>
-                              <div className="membership-profile-copy">
-                                <span className="membership-review-kicker">
-                                  {isPendingApp ? 'APPLICATION REVIEW' : 'MEMBER PROFILE'} ·{' '}
-                                  {orgLabel.toUpperCase()}
-                                </span>
-                                <div className="mbr-drawer-title-row">
+                          {/* Compact Modal Header Strip */}
+                          <div className="pw-modal-header">
+                            <div className="pw-modal-identity">
+                              <MemberAvatar
+                                organizationId={tenant}
+                                membershipId={m.id}
+                                photoVersion={m.user?.profilePhotoId}
+                                name={m.user?.fullName || m.membershipNumber || 'Member'}
+                                tone={m.status === 'APPROVED' ? 'approved' : 'pending'}
+                                size="modal"
+                              />
+                              <div className="pw-modal-title-group">
+                                <div className="pw-modal-title-row">
                                   <h2 id="membership-title">
-                                    {m.user?.fullName ?? phone(m.user?.phoneE164) ?? 'Membership'}
+                                    {m.user?.fullName ?? phone(m.user?.phoneE164) ?? 'Member'}
                                   </h2>
                                   <button
                                     type="button"
-                                    className="mbr-edit-name-btn"
+                                    className="pw-inline-edit-btn"
                                     onClick={() =>
                                       openAction({
                                         title: 'Edit member name',
@@ -4118,10 +4393,8 @@ export default function AdminDashboard(): React.JSX.Element {
                                       })
                                     }
                                   >
-                                    Edit name
+                                    Edit
                                   </button>
-                                </div>
-                                <div className="membership-profile-meta">
                                   <span className={`sc-status-pill ${statusTone}`}>
                                     <i aria-hidden="true" /> {label(m.status)}
                                   </span>
@@ -4130,69 +4403,85 @@ export default function AdminDashboard(): React.JSX.Element {
                                       <Icon name="check" size={11} /> ID verified
                                     </span>
                                   )}
+                                </div>
+                                <div className="pw-modal-submeta">
+                                  <span>{orgLabel}</span>
                                   {m.membershipNumber && (
-                                    <span className="mbr-meta-chip mono">
-                                      #{m.membershipNumber}
-                                    </span>
+                                    <code className="mono">#{m.membershipNumber}</code>
                                   )}
                                   {m.user?.phoneE164 && (
-                                    <span className="mbr-meta-chip mono">
-                                      {phone(m.user.phoneE164)}
-                                    </span>
+                                    <span className="mono">{phone(m.user.phoneE164)}</span>
                                   )}
+                                  {recoveryMember && isStaffScope && m.userId !== profile.id &&
+                                    ['APPROVED', 'SUSPENDED'].includes(m.status) && (
+                                      <button
+                                        type="button"
+                                        className="pw-inline-edit-btn"
+                                        disabled={pending}
+                                        onClick={() => openAction(phoneChangeAction(m.organizationId, recoveryMember))}
+                                      >
+                                        Change phone number
+                                      </button>
+                                    )}
                                 </div>
                               </div>
                             </div>
                             <button
-                              className="icon-button mbr-close-btn"
-                              aria-label="Close review"
+                              className="icon-button pw-modal-close"
+                              aria-label="Close member modal"
                               title="Close"
                               disabled={pending}
                               autoFocus
                               onClick={() => setDetail(null)}
                             >
-                              <Icon name="close" size={17} />
+                              <Icon name="close" size={16} />
                             </button>
                           </div>
 
-                          {/* Drawer Segmented Sub-Bar */}
-                          <div className="mbr-drawer-subbar">
-                            <div
-                              className="ops-segmented-tabs sc-mode-tabs"
-                              role="tablist"
-                              aria-label="Member review sections"
+                          {/* Flush 3-Tab Strip */}
+                          <div
+                            className="pw-modal-tabs"
+                            role="tablist"
+                            aria-label="Member review sections"
+                          >
+                            <button
+                              type="button"
+                              role="tab"
+                              className={`pw-modal-tab ${drawerTab === 'application' ? 'active' : ''}`}
+                              aria-selected={drawerTab === 'application'}
+                              onClick={() => setDrawerTab('application')}
                             >
-                              <button
-                                type="button"
-                                role="tab"
-                                className="ops-segmented-tab"
-                                aria-selected={drawerTab === 'application'}
-                                aria-pressed={drawerTab === 'application'}
-                                onClick={() => setDrawerTab('application')}
-                              >
-                                Application &amp; Verification
-                              </button>
-                              <button
-                                type="button"
-                                role="tab"
-                                className="ops-segmented-tab"
-                                aria-selected={drawerTab === 'roles'}
-                                aria-pressed={drawerTab === 'roles'}
-                                onClick={() => setDrawerTab('roles')}
-                              >
-                                Roles &amp; Account
-                                {activeRoles.length + pendingRoles.length > 0 && (
-                                  <span className="sc-tab-badge">
-                                    {activeRoles.length + pendingRoles.length}
-                                  </span>
-                                )}
-                              </button>
-                            </div>
+                              Overview &amp; NOC
+                            </button>
+                            <button
+                              type="button"
+                              role="tab"
+                              className={`pw-modal-tab ${drawerTab === 'roles' ? 'active' : ''}`}
+                              aria-selected={drawerTab === 'roles'}
+                              onClick={() => setDrawerTab('roles')}
+                            >
+                              Roles &amp; Account
+                              {activeRoles.length + pendingRoles.length > 0 && (
+                                <span className="pw-modal-tab-count">
+                                  {activeRoles.length + pendingRoles.length}
+                                </span>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              role="tab"
+                              className={`pw-modal-tab ${drawerTab === 'skills' ? 'active' : ''}`}
+                              aria-selected={drawerTab === 'skills'}
+                              onClick={() => setDrawerTab('skills')}
+                            >
+                              Skills
+                            </button>
                           </div>
 
-                          <div className="drawer-body mbr-drawer-body">
+                          <div className="pw-modal-body">
                             {drawerTab === 'application' ? (
-                              <>
+                              <div className="pw-modal-grid">
+                                <div className="pw-modal-col">
                                 {/* Connected 3-Step Verification Pipeline */}
                                 {isPendingApp && (
                                   <div className="mbr-pipeline" aria-label="Onboarding verification steps">
@@ -4396,82 +4685,27 @@ export default function AdminDashboard(): React.JSX.Element {
                                   )}
                                 </section>
 
-                                {/* Card 2: Ward & NOC Verification */}
-                                <WardNocSection
-                                  organizationId={m.organizationId}
-                                  ward={m.ward}
-                                  noc={m.noc}
-                                  canReview={
-                                    m.userId !== profile?.id &&
-                                    ['APPLIED', 'PENDING_REVIEW', 'REJECTED', 'APPROVED'].includes(
-                                      m.status,
-                                    )
-                                  }
-                                  openAction={openAction}
-                                  onExpired={expired}
-                                />
-
-                                {/* Card 3: Identity & Supporting Documents */}
-                                <section className="drawer-section mbr-section-card">
-                                  <div className="mbr-card-head">
-                                    <div className="mbr-card-title">
-                                      <span
-                                        className="mbr-card-icon is-emerald"
-                                        aria-hidden="true"
-                                      >
-                                        <Icon name="safety" size={16} />
-                                      </span>
-                                      <div>
-                                        <h3>Identity &amp; Supporting Documents</h3>
-                                        <p>Government ID status and uploaded files</p>
-                                      </div>
-                                    </div>
-                                    <span
-                                      className={`sc-status-pill ${isIdVerified ? 'is-active' : 'is-draft'}`}
-                                    >
-                                      <i aria-hidden="true" />{' '}
-                                      {isIdVerified ? 'ID verified' : 'Unverified'}
-                                    </span>
-                                  </div>
-
-                                  <div className="mbr-checklist">
-                                    <div className="mbr-check-row">
-                                      <span
-                                        className={`mbr-check-dot ${isIdVerified ? 'is-done' : 'is-empty'}`}
-                                        aria-hidden="true"
-                                      >
-                                        <Icon name={isIdVerified ? 'check' : 'user'} size={14} />
-                                      </span>
-                                      <div className="mbr-check-copy">
-                                        <strong>
-                                          {isIdVerified
-                                            ? 'Government Identity Verified'
-                                            : 'Identity Verification Pending'}
-                                        </strong>
-                                        <span>
-                                          {m.user?.verifiedIdentity?.documentType
-                                            ? `${label(m.user.verifiedIdentity.documentType)}${m.user.verifiedIdentity.documentLast4 ? ` ending in •••• ${m.user.verifiedIdentity.documentLast4}` : ''}`
-                                            : isIdVerified
-                                              ? 'Identity confirmed on member account.'
-                                              : 'No verified government ID recorded yet.'}
+                                {/* Supporting Documents (only shown when extra files are attached) */}
+                                {extraDocs.length > 0 && (
+                                  <section className="drawer-section mbr-section-card">
+                                    <div className="mbr-card-head">
+                                      <div className="mbr-card-title">
+                                        <span
+                                          className="mbr-card-icon is-emerald"
+                                          aria-hidden="true"
+                                        >
+                                          <Icon name="audit" size={16} />
                                         </span>
-                                      </div>
-                                    </div>
-
-                                    {extraDocs.length === 0 ? (
-                                      <div className="mbr-check-row">
-                                        <span className="mbr-check-dot is-empty" aria-hidden="true">
-                                          <Icon name="inbox" size={14} />
-                                        </span>
-                                        <div className="mbr-check-copy">
-                                          <strong>No extra supporting files</strong>
-                                          <span>
-                                            No additional certificates or documents were attached to this application.
-                                          </span>
+                                        <div>
+                                          <h3>Supporting Documents</h3>
+                                          <p>Additional files attached to this application</p>
                                         </div>
                                       </div>
-                                    ) : (
-                                      extraDocs.map((document) => (
+                                      <span className="sc-code-tag">{extraDocs.length}</span>
+                                    </div>
+
+                                    <div className="mbr-checklist">
+                                      {extraDocs.map((document) => (
                                         <div className="mbr-check-row" key={document.id}>
                                           <span
                                             className="mbr-check-dot is-pending"
@@ -4516,13 +4750,39 @@ export default function AdminDashboard(): React.JSX.Element {
                                             Review
                                           </button>
                                         </div>
-                                      ))
-                                    )}
-                                  </div>
-                                </section>
-                              </>
+                                      ))}
+                                    </div>
+                                  </section>
+                                )}
+                                </div>
+                                <div className="pw-modal-col">
+                                  {/* Right Column: Ward & NOC Verification */}
+                                  <WardNocSection
+                                    organizationId={m.organizationId}
+                                    ward={m.ward}
+                                    noc={m.noc}
+                                    canReview={
+                                      m.userId !== profile?.id &&
+                                      ['APPLIED', 'PENDING_REVIEW', 'REJECTED', 'APPROVED'].includes(
+                                        m.status,
+                                      )
+                                    }
+                                    openAction={openAction}
+                                    onExpired={expired}
+                                  />
+                                </div>
+                              </div>
+                            ) : drawerTab === 'skills' ? (
+                              <MemberSkillsDrawerPanel
+                                organizationId={m.organizationId}
+                                membershipId={m.id}
+                                isSelf={m.userId === profile?.id}
+                                revision={revision}
+                                onChanged={() => setRevision((value) => value + 1)}
+                                onExpired={expired}
+                              />
                             ) : (
-                              <>
+                              <div className="pw-modal-grid">
                                 {/* Tab 2, Card 1: Organization Roles */}
                                 <section className="drawer-section mbr-section-card">
                                   <div className="mbr-card-head">
@@ -4592,6 +4852,13 @@ export default function AdminDashboard(): React.JSX.Element {
                                             onClick={() =>
                                               openAction({
                                                 title: `Revoke ${label(grant.role)} role`,
+                                                description: grant.role === 'MERCHANT'
+                                                  ? 'Confirm removal of merchant access for this municipality. The shop and offers will be hidden from members. Existing records are kept, and pending claims can no longer be approved by this merchant.'
+                                                  : 'Confirm removal of this role from the member.',
+                                                submitLabel: grant.role === 'MERCHANT' ? 'Revoke merchant access' : 'Revoke role',
+                                                ...(grant.role === 'MERCHANT' && {
+                                                  confirmation: 'Revoke this member’s merchant access? Pending claims stay open until they expire or the member cancels them.',
+                                                }),
                                                 fields: [
                                                   { key: 'reason', label: 'Revocation reason' },
                                                 ],
@@ -4721,63 +4988,74 @@ export default function AdminDashboard(): React.JSX.Element {
                                     </p>
                                   )}
                                 </section>
-                              </>
+                              </div>
                             )}
                           </div>
 
-                          {isPendingApp && (
-                            <div className="drawer-footer mbr-drawer-footer">
+                          <div className="pw-modal-footer">
+                            {isPendingApp ? (
+                              <>
+                                <button
+                                  type="button"
+                                  className="btn mbr-reject-btn"
+                                  onClick={() =>
+                                    openAction({
+                                      title: 'Reject membership',
+                                      submitLabel: 'Reject application',
+                                      fields: [{ key: 'reason', label: 'Rejection reason' }],
+                                      submit: (values) =>
+                                        backend(`${membershipBase}/reject`, 'POST', values),
+                                    })
+                                  }
+                                >
+                                  Reject
+                                </button>
+
+                                <span className="mbr-footer-hint">
+                                  <Icon name={m.noc ? 'check' : 'clock'} size={14} />
+                                  {m.noc
+                                    ? `Ready · Approves as ${label(m.requestedRole && initialRoles.includes(m.requestedRole) ? m.requestedRole : 'VOLUNTEER')}`
+                                    : 'Awaiting Ward NOC upload'}
+                                </span>
+
+                                <button
+                                  type="button"
+                                  className="btn mbr-approve-btn"
+                                  disabled={!m.noc}
+                                  onClick={() => {
+                                    const requested = m.requestedRole;
+                                    const initialRole =
+                                      requested && initialRoles.includes(requested)
+                                        ? requested
+                                        : 'VOLUNTEER';
+                                    openAction({
+                                      title: 'Approve membership',
+                                      submitLabel: 'Approve',
+                                      description: `Approve as ${label(initialRole)}. This also accepts their ward NOC.`,
+                                      fields: [],
+                                      submit: () =>
+                                        backend(`${membershipBase}/approve`, 'POST', { initialRole }),
+                                      successMessage: () => 'Membership approved.',
+                                    });
+                                  }}
+                                >
+                                  <Icon name="check" size={15} />
+                                  Approve membership
+                                </button>
+                              </>
+                            ) : (
                               <button
                                 type="button"
-                                className="btn mbr-reject-btn"
-                                onClick={() =>
-                                  openAction({
-                                    title: 'Reject membership',
-                                    submitLabel: 'Reject application',
-                                    fields: [{ key: 'reason', label: 'Rejection reason' }],
-                                    submit: (values) =>
-                                      backend(`${membershipBase}/reject`, 'POST', values),
-                                  })
-                                }
+                                className="btn btn-secondary btn-sm"
+                                style={{ marginLeft: 'auto' }}
+                                onClick={() => setDetail(null)}
                               >
-                                Reject
+                                Close
                               </button>
-
-                              <span className="mbr-footer-hint">
-                                <Icon name={m.noc ? 'check' : 'clock'} size={14} />
-                                {m.noc
-                                  ? `Ready · Approves as ${label(m.requestedRole && initialRoles.includes(m.requestedRole) ? m.requestedRole : 'VOLUNTEER')}`
-                                  : 'Awaiting Ward NOC upload'}
-                              </span>
-
-                              <button
-                                type="button"
-                                className="btn mbr-approve-btn"
-                                disabled={!m.noc}
-                                onClick={() => {
-                                  const requested = m.requestedRole;
-                                  const initialRole =
-                                    requested && initialRoles.includes(requested)
-                                      ? requested
-                                      : 'VOLUNTEER';
-                                  openAction({
-                                    title: 'Approve membership',
-                                    submitLabel: 'Approve',
-                                    description: `Approve as ${label(initialRole)}. This also accepts their ward NOC.`,
-                                    fields: [],
-                                    submit: () =>
-                                      backend(`${membershipBase}/approve`, 'POST', { initialRole }),
-                                    successMessage: () => 'Membership approved.',
-                                  });
-                                }}
-                              >
-                                <Icon name="check" size={15} />
-                                Approve membership
-                              </button>
-                            </div>
-                          )}
-                        </aside>
-                      </>
+                            )}
+                          </div>
+                        </div>
+                      </div>
                     );
                   })(),
                   document.body,
@@ -5035,6 +5313,122 @@ export default function AdminDashboard(): React.JSX.Element {
             )}
         </main>
       </div>
+      {!isMerchantOnly && (
+        <>
+          <nav className="mobile-bottom-nav" aria-label="Mobile navigation">
+            {(
+              [
+                { id: 'home', label: 'Home' },
+                { id: 'people', label: 'People' },
+                { id: 'requests', label: 'Requests' },
+                { id: 'catalogue', label: 'Catalogue' },
+              ] as const
+            ).map((entry) => {
+              const ws = visibleWorkspaces.find((w) => w.id === entry.id);
+              if (!ws) return null;
+              const isActive = activeWorkspace?.id === ws.id;
+              return (
+                <button
+                  key={ws.id}
+                  type="button"
+                  className={`mobile-bottom-btn ${isActive ? 'active' : ''}`}
+                  aria-current={isActive ? 'page' : undefined}
+                  disabled={pending}
+                  onClick={() => {
+                    setMobileMoreOpen(false);
+                    selectWorkspace(ws.id);
+                  }}
+                >
+                  <span className="mobile-bottom-icon">
+                    <Icon name={ws.icon} size={20} />
+                    {ws.badgeCount > 0 && <span className="mobile-bottom-dot" aria-hidden="true" />}
+                  </span>
+                  <span>{entry.label}</span>
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              className={`mobile-bottom-btn ${
+                ['community', 'credits', 'safety', 'system'].includes(activeWorkspace?.id ?? '')
+                  ? 'active'
+                  : ''
+              }`}
+              aria-expanded={mobileMoreOpen}
+              onClick={() => setMobileMoreOpen(true)}
+            >
+              <span className="mobile-bottom-icon">
+                <Icon name="moreHorizontal" size={20} />
+                {visibleWorkspaces
+                  .filter((w) => ['community', 'credits', 'safety', 'system'].includes(w.id))
+                  .reduce((sum, w) => sum + w.badgeCount, 0) > 0 && (
+                  <span className="mobile-bottom-dot" aria-hidden="true" />
+                )}
+              </span>
+              <span>More</span>
+            </button>
+          </nav>
+
+          {mobileMoreOpen && (
+            <div
+              className="mobile-more-backdrop"
+              role="dialog"
+              aria-modal="true"
+              aria-label="More workspaces"
+              onClick={(event) => {
+                if (event.target === event.currentTarget) setMobileMoreOpen(false);
+              }}
+            >
+              <div className="mobile-more-sheet">
+                <div className="mobile-more-head">
+                  <strong>More workspaces</strong>
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label="Close"
+                    onClick={() => setMobileMoreOpen(false)}
+                  >
+                    <Icon name="close" size={16} />
+                  </button>
+                </div>
+                <div className="mobile-more-list">
+                  {visibleWorkspaces
+                    .filter((w) => !['home', 'people', 'requests', 'catalogue'].includes(w.id))
+                    .map((ws) => (
+                      <button
+                        key={ws.id}
+                        type="button"
+                        className={`mobile-more-item ${activeWorkspace?.id === ws.id ? 'active' : ''}`}
+                        onClick={() => {
+                          setMobileMoreOpen(false);
+                          selectWorkspace(ws.id);
+                        }}
+                      >
+                        <Icon name={ws.icon} size={18} />
+                        <span>{ws.displayLabel}</span>
+                        {ws.badgeCount > 0 && (
+                          <span className="nav-alert-count">{ws.badgeCount}</span>
+                        )}
+                      </button>
+                    ))}
+                  <button
+                    type="button"
+                    className="mobile-more-item mobile-more-signout"
+                    disabled={pending}
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      void signOut();
+                    }}
+                  >
+                    <Icon name="logout" size={18} />
+                    <span>Sign out ({profileRole})</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </>
+      )}
       {action && (
         <ActionDialog
           action={action}
@@ -5133,8 +5527,7 @@ export default function AdminDashboard(): React.JSX.Element {
                             const org = notification.data.organizationId;
                             if (!org) return;
                             setNotificationsOpen(false);
-                            changeScope(org);
-                            changeTab('loyalty');
+                            signedIn(profile!, 'merchant', org);
                             setPortalNotice({ org, nonce: Date.now() });
                           }}>View shop claims</button>
                         )}

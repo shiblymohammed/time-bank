@@ -8,14 +8,18 @@ import {
   Body,
   Query,
   Req,
+  Res,
+  Optional,
+  NotFoundException,
   UseGuards,
   ParseUUIDPipe,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
-import { Request } from 'express';
+import { Request, Response } from 'express';
 import { UserRole } from '@ktb/shared-types';
 
 import { MembershipsService } from './memberships.service';
+import { ProfilePhotoService } from '../identity/profile-photo.service';
 import { ApplyMembershipDto } from './dto/apply-membership.dto';
 import { ApproveMembershipDto } from './dto/approve-membership.dto';
 import { RejectMembershipDto } from './dto/reject-membership.dto';
@@ -35,7 +39,10 @@ import { CurrentUserId } from '../authorization/decorators/current-user.decorato
 @ApiBearerAuth('JWT-auth')
 @Controller('organizations/:id/memberships')
 export class MembershipsController {
-  constructor(private readonly membershipsService: MembershipsService) {}
+  constructor(
+    private readonly membershipsService: MembershipsService,
+    @Optional() private readonly photos?: ProfilePhotoService,
+  ) {}
 
   @Post('apply')
   @UseGuards(AuthGuard)
@@ -95,6 +102,24 @@ export class MembershipsController {
       viewerId,
       req.ip ?? req.socket.remoteAddress,
     );
+  }
+
+  @Get(':membershipId/photo')
+  @UseGuards(AuthGuard, OrganizationAccessGuard, RolesGuard)
+  @Roles(UserRole.COORDINATOR, UserRole.MUNICIPALITY_ADMIN, UserRole.SUPER_ADMIN)
+  @ApiOperation({ summary: 'Stream a member profile photo for staff review' })
+  async getMembershipPhoto(
+    @Param('id', ParseUUIDPipe) organizationId: string,
+    @Param('membershipId', ParseUUIDPipe) membershipId: string,
+    @Res() res: Response,
+  ) {
+    if (!this.photos) throw new NotFoundException('Photo service unavailable');
+    const userId = await this.membershipsService.getMembershipUserId(organizationId, membershipId);
+    const bytes = await this.photos.read(userId);
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(bytes);
   }
 
   @Post(':membershipId/approve')

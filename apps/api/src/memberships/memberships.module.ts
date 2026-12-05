@@ -14,6 +14,7 @@ import { Ward } from '../wards/entities/ward.entity';
 import { WardsService } from '../wards/wards.service';
 import { WardNocController, WardsController } from '../wards/wards.controller';
 import { DocumentStorage } from '../wards/noc-storage';
+import { ProfilePhotoService } from '../identity/profile-photo.service';
 import { NotificationsModule } from '../notifications/notifications.module';
 
 @Module({
@@ -30,7 +31,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
     NotificationsModule,
   ],
   controllers: [MembershipsController, WardsController, WardNocController],
-  providers: [MembershipsService, WardsService, DocumentStorage],
+  providers: [MembershipsService, WardsService, DocumentStorage, ProfilePhotoService],
   exports: [MembershipsService, WardsService],
 })
 export class MembershipsModule {}

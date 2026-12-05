@@ -8,7 +8,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { createHash, createHmac, randomUUID } from 'crypto';
 import { DataSource, EntityManager } from 'typeorm';
-import { UserRole } from '@ktb/shared-types';
+import { MembershipStatus, UserRole } from '@ktb/shared-types';
 import QRCode from 'qrcode';
 import { NotificationsService } from '../notifications/notifications.service';
 import { LoyaltyService } from '../loyalty/loyalty.service';
@@ -51,8 +51,16 @@ export class MerchantsService {
     }
   }
 
+  private async merchantActor(m: EntityManager, org: string, user: string) {
+    const actor = await this.loyalty.actor(m, org, user);
+    if (actor.membershipStatus !== MembershipStatus.APPROVED || !actor.roles.includes(UserRole.MERCHANT)) {
+      throw new ForbiddenException('An active merchant role is required');
+    }
+  }
+
   private async owner(m: EntityManager, org: string, user: string, lock = false) {
-    await this.loyalty.actor(m, org, user, [UserRole.MERCHANT]);
+    if (lock) await m.query('SELECT id FROM users WHERE id=$1 FOR NO KEY UPDATE', [user]);
+    await this.merchantActor(m, org, user);
     const [row] = await m.query(
       `SELECT * FROM organization_merchants WHERE organization_id=$1 AND owner_user_id=$2${lock ? ' FOR UPDATE' : ''}`,
       [org, user],
@@ -63,7 +71,8 @@ export class MerchantsService {
 
   async apply(org: string, user: string, dto: MerchantApplicationDto) {
     return this.db.transaction(async (m) => {
-      await this.loyalty.actor(m, org, user, [UserRole.MERCHANT]);
+      await m.query('SELECT id FROM users WHERE id=$1 FOR NO KEY UPDATE', [user]);
+      await this.merchantActor(m, org, user);
       return this.register(m, org, user, user, dto);
     });
   }
@@ -134,7 +143,7 @@ export class MerchantsService {
   }
 
   async mine(org: string, user: string) {
-    await this.loyalty.actor(this.db.manager, org, user, [UserRole.MERCHANT]);
+    await this.merchantActor(this.db.manager, org, user);
     const [merchant] = await this.db.query(
       `SELECT m.*, p.version AS photo_version
        FROM organization_merchants m
@@ -725,7 +734,7 @@ export class MerchantsService {
   ) {
     return this.db.transaction(async (m) => {
       await m.query('SELECT id FROM users WHERE id=$1 FOR NO KEY UPDATE', [user]);
-      await this.loyalty.actor(m, org, user, [UserRole.MERCHANT]);
+      await this.merchantActor(m, org, user);
       let redemption;
       if ('id' in lookup) {
         [redemption] = await m.query(

@@ -1,11 +1,13 @@
 import { headers } from 'next/headers';
 import { NextRequest, NextResponse } from 'next/server';
 
-const origin = (
+const rawOrigin = (
   process.env['API_INTERNAL_URL'] ??
   process.env['NEXT_PUBLIC_API_URL'] ??
   'http://127.0.0.1:3001'
 ).replace(/\/$/, '');
+// Avoid 2-second Windows IPv6 (::1) fallback stalls when localhost is configured.
+const origin = rawOrigin.replace(/^http:\/\/localhost(?=[:/]|$)/i, 'http://127.0.0.1');
 const ACCESS = 'ktb_admin_access';
 const REFRESH = 'ktb_admin_refresh';
 const cookieOptions = {

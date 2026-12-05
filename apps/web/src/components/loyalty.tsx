@@ -160,39 +160,54 @@ export function Loyalty({
     const selected = shopQr?.id === id ? shopQr : null;
     const src = selected ? `data:image/svg+xml,${encodeURIComponent(selected.qrSvg)}` : null;
     return (
-      <div className="detail-section">
-        <button
-          className="btn btn-secondary"
-          disabled={pending}
-          onClick={() => void run(() => loadShopQr(id), false)}
-        >
-          {selected ? 'Refresh shop QR and offers' : 'Show shop QR'}
-        </button>
+      <div className="mp-qr-block">
+        <div className="mp-qr-actions">
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={pending}
+            onClick={() => void run(() => loadShopQr(id), false)}
+          >
+            <Icon name="catalogue" size={14} />
+            {selected ? 'Refresh shop QR' : 'Show counter QR'}
+          </button>
+          {selected && src && (
+            <a
+              className="btn btn-primary btn-sm"
+              href={src}
+              download="timebank-shop-qr.svg"
+            >
+              Download SVG
+            </a>
+          )}
+        </div>
         {selected && src && (
-          <div>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={src} width={200} height={200} alt="Shop QR to scan in the Time Bank Wallet" />
-            <p>
-              <a href={src} download="timebank-shop-qr.svg">
-                Download printable shop QR
-              </a>
-            </p>
-            <p>
-              Shop code <code>{selected.code}</code>
-            </p>
-            <h3>Offers customers can see</h3>
-            {selected.offers.length ? (
-              <ul>
-                {selected.offers.map((offer) => (
-                  <li key={words(offer.id)}>
-                    {words(offer.title)} · {words(offer.coins)} coins · {words(offer.remaining)}{' '}
-                    left
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p>There are no available offers right now.</p>
-            )}
+          <div className="mp-qr-preview">
+            <div className="mp-qr-frame">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={src} width={168} height={168} alt="Shop QR to scan in the Time Bank Wallet" />
+            </div>
+            <div className="mp-qr-meta">
+              <span className="mp-qr-label">Counter code</span>
+              <code className="mp-qr-code">{selected.code}</code>
+              <span className="mp-qr-label" style={{ marginTop: 8 }}>
+                Live offers ({selected.offers.length})
+              </span>
+              {selected.offers.length ? (
+                <ul className="mp-qr-offers">
+                  {selected.offers.map((item) => (
+                    <li key={words(item.id)}>
+                      <span>{words(item.title)}</span>
+                      <strong>
+                        {words(item.coins)}c · {words(item.remaining)} left
+                      </strong>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="mp-empty-copy">No active offers visible to members yet.</p>
+              )}
+            </div>
           </div>
         )}
       </div>
@@ -274,55 +289,48 @@ export function Loyalty({
     const shopId = words(shop.id);
     const photoVersion = words(shop.photo_version);
     return (
-      <div
-        className="cu-action-row"
-        style={{ alignItems: 'center', gap: '12px', flexWrap: 'wrap', marginTop: '8px' }}
-      >
+      <div className="mp-photo-row">
         {photoVersion ? (
+          /* eslint-disable-next-line @next/next/no-img-element */
           <img
             src={`/api/backend${base}/shops/${shopId}/photo?v=${encodeURIComponent(photoVersion)}`}
             alt={`${words(shop.name)} storefront`}
-            style={{
-              width: 112,
-              height: 70,
-              objectFit: 'cover',
-              borderRadius: 10,
-              border: '1px solid #e2e8f0',
-              background: '#f8fafc',
-            }}
+            className="mp-shop-thumb"
           />
         ) : (
-          <span className="help-text" style={{ margin: 0 }}>
-            No shop photo yet
-          </span>
+          <div className="mp-shop-thumb mp-shop-thumb-empty" aria-hidden="true">
+            <Icon name="organizations" size={20} />
+          </div>
         )}
-        <label
-          className="btn btn-secondary btn-sm"
-          style={{ cursor: pending ? 'not-allowed' : 'pointer', opacity: pending ? 0.6 : 1 }}
-        >
-          {photoVersion ? 'Change shop photo' : 'Upload shop photo'}
-          <input
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            disabled={pending}
-            style={{ display: 'none' }}
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              e.target.value = '';
-              if (file) void uploadShopPhoto(shopId, file);
-            }}
-          />
-        </label>
-        {photoVersion && (
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm sc-deactivate-btn"
-            disabled={pending}
-            onClick={() => void removeShopPhoto(shopId)}
+        <div className="mp-photo-actions">
+          <label
+            className="btn btn-secondary btn-sm"
+            style={{ cursor: pending ? 'not-allowed' : 'pointer', opacity: pending ? 0.6 : 1 }}
           >
-            Remove photo
-          </button>
-        )}
+            {photoVersion ? 'Change photo' : 'Upload shop photo'}
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              disabled={pending}
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (file) void uploadShopPhoto(shopId, file);
+              }}
+            />
+          </label>
+          {photoVersion && (
+            <button
+              type="button"
+              className="btn btn-danger btn-sm"
+              disabled={pending}
+              onClick={() => void removeShopPhoto(shopId)}
+            >
+              Remove
+            </button>
+          )}
+        </div>
       </div>
     );
   };
@@ -409,6 +417,16 @@ export function Loyalty({
     defaultSection,
   );
   const [showOnboard, setShowOnboard] = useState(false);
+  const [offerModalOpen, setOfferModalOpen] = useState(false);
+
+  useEffect(() => {
+    if (!offerModalOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOfferModalOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [offerModalOpen]);
 
   const pendingMerchantsCount = review.merchants.filter((m) => m.status === 'PENDING').length;
   const pendingOffersCount = review.offers.filter((o) => o.status === 'PENDING').length;
@@ -416,101 +434,456 @@ export function Loyalty({
     engagement.filter((a) => a.status === 'PENDING').length +
     campaigns.filter((c) => c.status === 'PENDING').length;
 
+  const merchantApproved = own.merchant?.status === 'APPROVED';
+  const merchantStatusText = own.merchant ? words(own.merchant.status) : 'UNREGISTERED';
+  const activeOffersCount = own.offers.filter((o) => words(o.status).toUpperCase() === 'APPROVED').length;
+
+  const shopProfileCard = own.merchant && own.merchant.status !== 'REJECTED' ? (
+    <section className="mp-card" aria-labelledby="mp-shop-heading">
+      <header className="mp-card-head">
+        <div className="mp-card-title-row">
+          <h2 id="mp-shop-heading">{words(own.merchant.name)}</h2>
+        </div>
+        <Status row={own.merchant} />
+      </header>
+      <div className="mp-card-body">
+        <p className="mp-shop-address">{words(own.merchant.address)}</p>
+        {shopPhotoControls(own.merchant)}
+        {merchantApproved ? (
+          <div className="mp-qr-divider">
+            <p className="mp-helper-note">
+              Display your counter QR so members can scan and redeem local reward coins.
+            </p>
+            {qrControls(words(own.merchant.id))}
+          </div>
+        ) : (
+          <div className="mp-banner is-warn" style={{ marginTop: 12 }}>
+            <Icon name="clock" size={15} />
+            <span>Your shop registration is waiting for Municipality Admin approval.</span>
+          </div>
+        )}
+      </div>
+    </section>
+  ) : null;
+
+  const offersAndReceiptsCards = (
+    <>
+      <section className="mp-card" aria-labelledby="mp-offers-heading">
+        <header className="mp-card-head">
+          <div className="mp-card-title-row">
+            <h2 id="mp-offers-heading">Your Offers</h2>
+            <span className="mp-count-pill">{own.offers.length}</span>
+          </div>
+          {merchantApproved && (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => setOfferModalOpen(true)}
+            >
+              <Icon name="plus" size={14} /> New offer
+            </button>
+          )}
+        </header>
+        <div className="mp-card-body mp-card-body-flush">
+          {own.offers.length > 0 ? (
+            <ul className="mp-offer-list">
+              {own.offers.map((o) => (
+                <li key={words(o.id)} className="mp-offer-row">
+                  <div className="mp-offer-info">
+                    <div className="mp-offer-top">
+                      <strong>{words(o.title)}</strong>
+                      <span className="mp-coin-chip">{words(o.coins)} coins</span>
+                    </div>
+                    {words(o.description) && (
+                      <span className="mp-feed-meta">{words(o.description)}</span>
+                    )}
+                  </div>
+                  <div className="mp-offer-actions">
+                    <Status row={o} />
+                    {['PENDING', 'APPROVED'].includes(words(o.status)) && (
+                      <button
+                        type="button"
+                        className="btn btn-danger btn-sm"
+                        disabled={pending}
+                        onClick={() => void run(() => post(`/offers/${words(o.id)}/withdraw`))}
+                      >
+                        Withdraw
+                      </button>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mp-empty-copy mp-pad">
+              {merchantApproved
+                ? 'No offers published yet. Click “New offer” to submit your first promotion.'
+                : 'Once your shop is approved, you can publish offers for local members.'}
+            </p>
+          )}
+        </div>
+      </section>
+
+      <section className="mp-card" aria-labelledby="mp-receipts-heading">
+        <header className="mp-card-head">
+          <div className="mp-card-title-row">
+            <h2 id="mp-receipts-heading">Recent Redemptions</h2>
+            <span className="mp-count-pill">{own.receipts.length}</span>
+          </div>
+          <span className="mp-live-hint">
+            {words(own.volume?.redemptions ?? 0)} total · {words(own.volume?.coins ?? 0)} coins
+          </span>
+        </header>
+        <div className="mp-card-body mp-card-body-flush">
+          {own.receipts.length > 0 ? (
+            <div className="pw-table-wrap">
+              <table className="pw-table">
+                <thead>
+                  <tr>
+                    <th>Offer</th>
+                    <th>Coins</th>
+                    <th>Redeemed</th>
+                    <th>Receipt</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {own.receipts.map((r) => (
+                    <tr key={words(r.id)}>
+                      <td>
+                        <strong>{words(r.title)}</strong>
+                      </td>
+                      <td>
+                        <span className="mp-coin-chip">{words(r.coins)} coins</span>
+                      </td>
+                      <td className="mp-table-muted">{stamp(r.redeemed_at)}</td>
+                      <td>
+                        <code className="mp-receipt-id">{words(r.id).slice(0, 12)}</code>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="mp-empty-copy mp-pad">No customer redemptions recorded yet.</p>
+          )}
+        </div>
+      </section>
+    </>
+  );
+
+  const registerShopCard = (
+    <section className="mp-card" aria-labelledby="mp-register-heading">
+      <header className="mp-card-head">
+        <div className="mp-card-title-row">
+          <h2 id="mp-register-heading">Register Your Business</h2>
+        </div>
+        {own.merchant?.status === 'REJECTED' && <Status row={own.merchant} />}
+      </header>
+      <div className="mp-card-body">
+        <p className="mp-helper-note" style={{ marginBottom: 14 }}>
+          Submit your shop details for Municipality Admin approval before posting offers or generating your counter QR.
+        </p>
+        <form
+          className="tc-stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void run(() => post('/merchant', business));
+          }}
+        >
+          <div className="cu-form-grid-3">
+            <Field
+              label="Business name"
+              placeholder="e.g. Malappuram Fresh Mart"
+              value={business.name}
+              onChange={(value) => setBusiness({ ...business, name: value })}
+            />
+            <Field
+              label="Public business address"
+              placeholder="Street, Ward / Landmark"
+              value={business.address}
+              onChange={(value) => setBusiness({ ...business, address: value })}
+            />
+            <Field
+              label="Public phone (+country code)"
+              placeholder="+919876543210"
+              value={business.phone}
+              onChange={(value) => setBusiness({ ...business, phone: value })}
+            />
+          </div>
+          <div className="cu-action-row" style={{ marginTop: 4 }}>
+            <button type="submit" className="btn btn-primary" disabled={pending}>
+              Submit shop for approval
+            </button>
+          </div>
+        </form>
+      </div>
+    </section>
+  );
+
+  const merchantPortalBody = (
+    <div className="mp-workspace">
+      {!own.merchant || own.merchant.status === 'REJECTED' ? (
+        registerShopCard
+      ) : merchantApproved ? (
+        <MerchantClaims
+          base={base}
+          onExpired={onExpired}
+          onApproved={() => revise((n) => n + 1)}
+          leftBottom={offersAndReceiptsCards}
+          rightTop={shopProfileCard}
+        />
+      ) : (
+        <div className="mp-grid">
+          <div className="mp-col">{offersAndReceiptsCards}</div>
+          <div className="mp-col">{shopProfileCard}</div>
+        </div>
+      )}
+    </div>
+  );
+
+  const offerProposalModal = offerModalOpen && merchantApproved ? (
+    <div
+      className="pw-modal-backdrop"
+      role="presentation"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) setOfferModalOpen(false);
+      }}
+    >
+      <div
+        className="pw-modal mp-offer-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="mp-offer-modal-title"
+      >
+        <header className="pw-modal-head">
+          <div className="pw-modal-head-left">
+            <div className="pw-modal-avatar" aria-hidden="true">
+              <Icon name="plus" size={18} />
+            </div>
+            <div className="pw-modal-title-block">
+              <h2 id="mp-offer-modal-title">Propose New Offer</h2>
+              <span className="pw-modal-sub">
+                Create or update a local reward promotion for Municipality Admin approval.
+              </span>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => setOfferModalOpen(false)}
+          >
+            Close
+          </button>
+        </header>
+
+        <form
+          id="mp-offer-form"
+          className="pw-modal-body"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const data = {
+              ...offer,
+              coins: Number(offer.coins),
+              redemptionLimit: Number(offer.redemptionLimit),
+              startsAt: iso(offer.startsAt),
+              endsAt: iso(offer.endsAt),
+              ...(previousOffer ? { previousOfferId: previousOffer } : {}),
+            };
+            void run(async () => {
+              await post('/offers', { ...data, clientOperationId: retryKey('offer', data) });
+              setOfferModalOpen(false);
+            });
+          }}
+        >
+          <div className="mp-modal-fields">
+            <Field
+              label="Offer title"
+              placeholder="e.g. 10% off grocery basket"
+              value={offer.title}
+              onChange={(value) => setOffer({ ...offer, title: value })}
+            />
+            <Field
+              label="Description"
+              placeholder="Short details shown to members in the app"
+              value={offer.description}
+              onChange={(value) => setOffer({ ...offer, description: value })}
+            />
+            <Field
+              label="Terms & conditions"
+              placeholder="e.g. Valid once per day on bills above ₹200"
+              value={offer.terms}
+              onChange={(value) => setOffer({ ...offer, terms: value })}
+            />
+            <div className="cu-form-grid-2">
+              <Field
+                label="Coin cost"
+                type="number"
+                min={1}
+                max={1000000}
+                value={offer.coins}
+                onChange={(value) => setOffer({ ...offer, coins: value })}
+              />
+              <Field
+                label="Total available redemptions"
+                type="number"
+                min={1}
+                max={1000000}
+                value={offer.redemptionLimit}
+                onChange={(value) => setOffer({ ...offer, redemptionLimit: value })}
+              />
+              <Field
+                label="Starts at"
+                type="datetime-local"
+                value={offer.startsAt}
+                onChange={(value) => setOffer({ ...offer, startsAt: value })}
+              />
+              <Field
+                label="Ends at"
+                type="datetime-local"
+                value={offer.endsAt}
+                onChange={(value) => setOffer({ ...offer, endsAt: value })}
+              />
+            </div>
+            <label className="cu-field-stack">
+              <span>Replace a published offer (optional)</span>
+              <select
+                className="form-input"
+                value={previousOffer}
+                onChange={(e) => setPreviousOffer(e.target.value)}
+              >
+                <option value="">New offer</option>
+                {own.offers
+                  .filter((o) => o.status === 'APPROVED')
+                  .map((o) => (
+                    <option key={words(o.id)} value={words(o.id)}>
+                      {words(o.title)}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          </div>
+        </form>
+
+        <footer className="pw-modal-footer">
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => setOfferModalOpen(false)}
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            form="mp-offer-form"
+            className="btn btn-primary"
+            disabled={pending}
+          >
+            Submit offer for approval
+          </button>
+        </footer>
+      </div>
+    </div>
+  ) : null;
+
+  if (isMerchantOnly) {
+    return (
+      <div className="mp-shell">
+        <div className="mp-top-strip">
+          <div className="mp-top-left">
+            <h1>{own.merchant ? words(own.merchant.name) : 'Merchant Portal'}</h1>
+            {own.merchant && <Status row={own.merchant} />}
+            <span className="mp-top-note">
+              Merchant-sponsored local rewards · separate from universal time credits
+            </span>
+          </div>
+          <div className="mp-top-actions">
+            {merchantApproved && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => setOfferModalOpen(true)}
+              >
+                <Icon name="plus" size={14} /> New offer
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={pending}
+              onClick={() => {
+                setError('');
+                revise((n) => n + 1);
+              }}
+            >
+              <Icon name="refresh" size={14} /> Refresh
+            </button>
+          </div>
+        </div>
+
+        <div className="pw-stat-strip" role="region" aria-label="Shop summary">
+          <div
+            className={`pw-stat-cell mp-stat-static ${
+              merchantStatusText === 'APPROVED'
+                ? 'is-emerald'
+                : merchantStatusText === 'PENDING'
+                  ? 'is-amber'
+                  : ''
+            }`}
+          >
+            <span className="pw-stat-label">Shop Status</span>
+            <strong className="pw-stat-value mp-stat-word">
+              {merchantStatusText.charAt(0) + merchantStatusText.slice(1).toLowerCase()}
+            </strong>
+          </div>
+          <div className="pw-stat-cell mp-stat-static is-emerald">
+            <span className="pw-stat-label">Active Offers</span>
+            <strong className="pw-stat-value">
+              {activeOffersCount.toLocaleString('en-IN')}
+              <small className="mp-stat-sub"> / {own.offers.length}</small>
+            </strong>
+          </div>
+          <div className="pw-stat-cell mp-stat-static is-emerald">
+            <span className="pw-stat-label">Redemptions</span>
+            <strong className="pw-stat-value">
+              {Number(own.volume?.redemptions ?? 0).toLocaleString('en-IN')}
+            </strong>
+          </div>
+          <div className="pw-stat-cell mp-stat-static is-amber">
+            <span className="pw-stat-label">Coins Redeemed</span>
+            <strong className="pw-stat-value">
+              {Number(own.volume?.coins ?? 0).toLocaleString('en-IN')}
+            </strong>
+          </div>
+        </div>
+
+        {(error || notice) && (
+          <div className="mp-alerts-wrap">
+            {error && (
+              <div className="mp-banner is-error" role="alert">
+                <Icon name="complaints" size={15} />
+                <span>{error}</span>
+              </div>
+            )}
+            {notice && (
+              <div className="mp-banner is-success" role="status">
+                <Icon name="check" size={15} />
+                <span>{notice}</span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {merchantPortalBody}
+        {offerProposalModal}
+      </div>
+    );
+  }
+
   return (
     <div className="loyalty-workspace request-workspace ly-dashboard">
       {/* Row 1: 4 Role-Aware Summary KPI Cards */}
-      {isMerchantOnly ? (
-        <div className="coordinator-kpi-row">
-          <div
-            className="modern-kpi-card kpi-tone-blue"
-            style={{ '--kpi-color': '#2f63e6', '--kpi-glow': 'rgba(47, 99, 230, 0.10)' } as React.CSSProperties}
-          >
-            <div className="kpi-card-header">
-              <span className="kpi-card-label">Shop Status</span>
-              <div className="kpi-card-icon" aria-hidden="true">
-                <Icon name="organizations" size={18} />
-              </div>
-            </div>
-            <div className="kpi-card-body">
-              <strong className="kpi-card-value">
-                {own.merchant ? words(own.merchant.status) : 'Unregistered'}
-              </strong>
-            </div>
-            <div className="kpi-card-footer">
-              <span className="kpi-card-pill">
-                <span className="kpi-pill-dot" aria-hidden="true" />
-                {own.merchant ? words(own.merchant.name) : 'Submit shop details below'}
-              </span>
-            </div>
-          </div>
-
-          <div
-            className="modern-kpi-card kpi-tone-purple"
-            style={{ '--kpi-color': '#7c3aed', '--kpi-glow': 'rgba(124, 58, 237, 0.10)' } as React.CSSProperties}
-          >
-            <div className="kpi-card-header">
-              <span className="kpi-card-label">Your Offers</span>
-              <div className="kpi-card-icon" aria-hidden="true">
-                <Icon name="catalogue" size={18} />
-              </div>
-            </div>
-            <div className="kpi-card-body">
-              <strong className="kpi-card-value">{own.offers.length.toLocaleString('en-IN')}</strong>
-            </div>
-            <div className="kpi-card-footer">
-              <span className="kpi-card-pill">
-                <span className="kpi-pill-dot" aria-hidden="true" />
-                Active &amp; proposed promotions
-              </span>
-            </div>
-          </div>
-
-          <div
-            className="modern-kpi-card kpi-tone-emerald"
-            style={{ '--kpi-color': '#16a34a', '--kpi-glow': 'rgba(22, 163, 74, 0.10)' } as React.CSSProperties}
-          >
-            <div className="kpi-card-header">
-              <span className="kpi-card-label">Completed Redemptions</span>
-              <div className="kpi-card-icon" aria-hidden="true">
-                <Icon name="check" size={18} />
-              </div>
-            </div>
-            <div className="kpi-card-body">
-              <strong className="kpi-card-value">
-                {words(own.volume?.redemptions ?? 0)}
-              </strong>
-            </div>
-            <div className="kpi-card-footer">
-              <span className="kpi-card-pill">
-                <span className="kpi-pill-dot" aria-hidden="true" />
-                Verified customer visits
-              </span>
-            </div>
-          </div>
-
-          <div
-            className="modern-kpi-card kpi-tone-amber"
-            style={{ '--kpi-color': '#d97706', '--kpi-glow': 'rgba(217, 119, 6, 0.10)' } as React.CSSProperties}
-          >
-            <div className="kpi-card-header">
-              <span className="kpi-card-label">Coins Redeemed</span>
-              <div className="kpi-card-icon" aria-hidden="true">
-                <Icon name="wallet" size={18} />
-              </div>
-            </div>
-            <div className="kpi-card-body">
-              <strong className="kpi-card-value">{words(own.volume?.coins ?? 0)}</strong>
-            </div>
-            <div className="kpi-card-footer">
-              <span className="kpi-card-pill">
-                <span className="kpi-pill-dot" aria-hidden="true" />
-                Community reward coins
-              </span>
-            </div>
-          </div>
-        </div>
-      ) : (
-        <div className="coordinator-kpi-row">
+      <div className="coordinator-kpi-row">
           <button
             type="button"
             className="modern-kpi-card kpi-tone-blue org-kpi-btn"
@@ -629,7 +1002,6 @@ export function Loyalty({
             </div>
           </button>
         </div>
-      )}
 
       {/* Policy Explanation Banner */}
       <div className="tc-policy-banner">
@@ -1447,270 +1819,10 @@ export function Loyalty({
 
       {/* TAB 4: MERCHANT ROLE PORTAL */}
       {org && isMerchant && section === 'portal' && (
-        <div className="tc-stack">
-          {own.merchant?.status === 'APPROVED' && (
-            <MerchantClaims base={base} onExpired={onExpired} onApproved={() => revise(n => n + 1)} />
-          )}
-          {!own.merchant || own.merchant.status === 'REJECTED' ? (
-            <section className="na-card cu-section-card">
-              <header className="cu-card-head">
-                <div className="cu-head-left">
-                  <span className="cu-head-icon is-blue" aria-hidden="true">
-                    <Icon name="organizations" size={18} />
-                  </span>
-                  <div>
-                    <h3>Register Your Business</h3>
-                    <p>Submit your shop details for Municipality Admin approval before posting offers.</p>
-                  </div>
-                </div>
-              </header>
-              <div className="cu-card-body">
-                <form
-                  className="tc-stack"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void run(() => post('/merchant', business));
-                  }}
-                >
-                  <div className="cu-form-grid-3">
-                    <Field
-                      label="Business name"
-                      value={business.name}
-                      onChange={(value) => setBusiness({ ...business, name: value })}
-                    />
-                    <Field
-                      label="Public business address"
-                      value={business.address}
-                      onChange={(value) => setBusiness({ ...business, address: value })}
-                    />
-                    <Field
-                      label="Public phone (+country code)"
-                      value={business.phone}
-                      onChange={(value) => setBusiness({ ...business, phone: value })}
-                    />
-                  </div>
-                  <div className="cu-action-row">
-                    <button className="btn btn-primary" disabled={pending}>
-                      Submit shop for approval
-                    </button>
-                  </div>
-                </form>
-              </div>
-            </section>
-          ) : (
-            <section className="na-card cu-section-card">
-              <header className="cu-card-head">
-                <div className="cu-head-left">
-                  <span className="cu-head-icon is-emerald" aria-hidden="true">
-                    <Icon name="organizations" size={18} />
-                  </span>
-                  <div>
-                    <h3>{words(own.merchant.name)}</h3>
-                    <p>{words(own.merchant.address)}</p>
-                  </div>
-                </div>
-                <Status row={own.merchant} />
-              </header>
-              <div className="cu-card-body">
-                {shopPhotoControls(own.merchant)}
-                {own.merchant.status === 'APPROVED' && (
-                  <>
-                    <p className="help-text" style={{ marginTop: '12px' }}>
-                      Print your counter QR code so members can browse and redeem your offers in the Time Bank Wallet.
-                    </p>
-                    {qrControls(words(own.merchant.id))}
-                  </>
-                )}
-              </div>
-            </section>
-          )}
-
-          {own.merchant?.status === 'APPROVED' && (
-            <div className="tc-stack">
-              <section className="na-card cu-section-card">
-                <header className="cu-card-head">
-                  <div className="cu-head-left">
-                    <span className="cu-head-icon is-purple" aria-hidden="true">
-                      <Icon name="plus" size={18} />
-                    </span>
-                    <div>
-                      <h3>Propose New Offer</h3>
-                      <p>Create or update a reward promotion for chapter approval.</p>
-                    </div>
-                  </div>
-                </header>
-                <div className="cu-card-body">
-                  <form
-                    className="tc-stack"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      const data = {
-                        ...offer,
-                        coins: Number(offer.coins),
-                        redemptionLimit: Number(offer.redemptionLimit),
-                        startsAt: iso(offer.startsAt),
-                        endsAt: iso(offer.endsAt),
-                        ...(previousOffer ? { previousOfferId: previousOffer } : {}),
-                      };
-                      void run(() =>
-                        post('/offers', { ...data, clientOperationId: retryKey('offer', data) }),
-                      );
-                    }}
-                  >
-                    <Field
-                      label="Offer title"
-                      value={offer.title}
-                      onChange={(value) => setOffer({ ...offer, title: value })}
-                    />
-                    <Field
-                      label="Description"
-                      value={offer.description}
-                      onChange={(value) => setOffer({ ...offer, description: value })}
-                    />
-                    <Field
-                      label="Terms &amp; conditions"
-                      value={offer.terms}
-                      onChange={(value) => setOffer({ ...offer, terms: value })}
-                    />
-                    <div className="cu-form-grid-2">
-                      <Field
-                        label="Coin cost"
-                        type="number"
-                        min={1}
-                        max={1000000}
-                        value={offer.coins}
-                        onChange={(value) => setOffer({ ...offer, coins: value })}
-                      />
-                      <Field
-                        label="Total available redemptions"
-                        type="number"
-                        min={1}
-                        max={1000000}
-                        value={offer.redemptionLimit}
-                        onChange={(value) => setOffer({ ...offer, redemptionLimit: value })}
-                      />
-                      <Field
-                        label="Starts at"
-                        type="datetime-local"
-                        value={offer.startsAt}
-                        onChange={(value) => setOffer({ ...offer, startsAt: value })}
-                      />
-                      <Field
-                        label="Ends at"
-                        type="datetime-local"
-                        value={offer.endsAt}
-                        onChange={(value) => setOffer({ ...offer, endsAt: value })}
-                      />
-                    </div>
-                    <label className="cu-field-stack">
-                      <span>Replace a published offer (optional)</span>
-                      <select
-                        className="form-input"
-                        value={previousOffer}
-                        onChange={(e) => setPreviousOffer(e.target.value)}
-                      >
-                        <option value="">New offer</option>
-                        {own.offers
-                          .filter((o) => o.status === 'APPROVED')
-                          .map((o) => (
-                            <option key={words(o.id)} value={words(o.id)}>
-                              {words(o.title)}
-                            </option>
-                          ))}
-                      </select>
-                    </label>
-                    <div className="cu-action-row">
-                      <button className="btn btn-primary" disabled={pending}>
-                        Submit offer for approval
-                      </button>
-                    </div>
-                  </form>
-                </div>
-              </section>
-            </div>
-          )}
-
-          {/* Merchant Offers & Receipts Ledger */}
-          <section className="na-card cu-section-card">
-            <header className="cu-card-head">
-              <div className="cu-head-left">
-                <span className="cu-head-icon is-amber" aria-hidden="true">
-                  <Icon name="audit" size={18} />
-                </span>
-                <div>
-                  <h3>Your Offers &amp; Recent Receipts</h3>
-                  <p>
-                    {words(own.volume?.redemptions ?? 0)} completed redemptions ·{' '}
-                    {words(own.volume?.coins ?? 0)} coins redeemed in this municipality.
-                  </p>
-                </div>
-              </div>
-            </header>
-
-            <div className="cu-card-body">
-              {own.offers.length > 0 && (
-                <div className="cu-mod-list">
-                  {own.offers.map((o) => (
-                    <article key={words(o.id)} className="cu-mod-card">
-                      <div className="cu-mod-top">
-                        <div>
-                          <strong>{words(o.title)}</strong>
-                          <div className="help-text">{words(o.coins)} coins</div>
-                        </div>
-                        <div className="cu-action-row">
-                          <Status row={o} />
-                          {['PENDING', 'APPROVED'].includes(words(o.status)) && (
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm sc-deactivate-btn"
-                              disabled={pending}
-                              onClick={() => void run(() => post(`/offers/${words(o.id)}/withdraw`))}
-                            >
-                              Withdraw
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    </article>
-                  ))}
-                </div>
-              )}
-
-              {own.receipts.length > 0 ? (
-                <div className="table-container glass-panel">
-                  <table className="custom-table">
-                    <thead>
-                      <tr>
-                        <th>Offer</th>
-                        <th>Coins</th>
-                        <th>Redeemed At</th>
-                        <th>Receipt ID</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {own.receipts.map((r) => (
-                        <tr key={words(r.id)}>
-                          <td>
-                            <strong>{words(r.title)}</strong>
-                          </td>
-                          <td>
-                            <span className="sc-spec-chip is-skill">{words(r.coins)} coins</span>
-                          </td>
-                          <td>{stamp(r.redeemed_at)}</td>
-                          <td>
-                            <code className="sc-code-tag">{words(r.id)}</code>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <p className="help-text">No customer redemptions recorded yet.</p>
-              )}
-            </div>
-          </section>
-        </div>
+        <>
+          {merchantPortalBody}
+          {offerProposalModal}
+        </>
       )}
     </div>
   );

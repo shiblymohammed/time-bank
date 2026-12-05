@@ -6,7 +6,7 @@ import { Icon } from '@/components/icons';
 import { indiaTime } from '@/lib/request-utils';
 
 type RecoveryStatus = 'OPENED' | 'CONFIRMED' | 'COMPLETED' | 'REFUSED' | 'WITHDRAWN' | 'REVERSED';
-type DocumentResult = 'MATCHED' | 'DIFFERENT' | 'NONE_ON_RECORD';
+type DocumentResult = 'MATCHED' | 'DIFFERENT' | 'NONE_ON_RECORD' | 'MANUALLY_VERIFIED';
 type RecoverySummary = {
   id: string;
   reference: string;
@@ -25,8 +25,6 @@ type RecoverySummary = {
 type RecoveryDetail = RecoverySummary & {
   oldPhone: string;
   newPhone: string;
-  documentType: string;
-  documentLast4: string;
   reason: string;
   openedByName: string | null;
   decidedByName: string | null;
@@ -65,18 +63,11 @@ const EVENT: Record<string, string> = {
   REVERSED: 'Undone',
 };
 const DOCUMENT_RESULT: Record<DocumentResult, string> = {
+  MANUALLY_VERIFIED: 'Checked in person. A Super Admin must review this request.',
   MATCHED: 'Matches the document on record',
   DIFFERENT: 'Does not match the document on record, so a Super Admin must decide',
   NONE_ON_RECORD: 'This account has no document on record, so a Super Admin must decide',
 };
-const DOCUMENTS: { value: string; label: string }[] = [
-  { value: 'AADHAAR_CARD', label: 'Aadhaar card' },
-  { value: 'VOTER_ID', label: 'Voter ID' },
-  { value: 'DRIVING_LICENSE', label: 'Driving licence' },
-  { value: 'PASSPORT', label: 'Passport' },
-  { value: 'RATION_CARD', label: 'Ration card' },
-  { value: 'OTHER_GOVERNMENT_ID', label: 'Other government ID' },
-];
 const NEW_NUMBER: Record<NonNullable<RecoveryDetail['newNumberAccount']>, string> = {
   NONE: 'No account on it yet.',
   EMPTY: 'It has an empty account, made by signing in. Approving retires it.',
@@ -84,8 +75,6 @@ const NEW_NUMBER: Record<NonNullable<RecoveryDetail['newNumberAccount']>, string
     'It has a waiting membership application. Reject that first, then you can decide.',
   IN_USE: 'It has its own account now, so this case cannot go ahead. Refuse it.',
 };
-const documentName = (value: string) =>
-  DOCUMENTS.find((document) => document.value === value)?.label ?? value;
 const statusText = (row: RecoverySummary) =>
   row.status === 'CONFIRMED' && row.needsSuperAdmin
     ? 'Waiting for a Super Admin'
@@ -94,6 +83,33 @@ const basePath = (organizationId: string | null) =>
   organizationId ? `/organizations/${organizationId}` : '/admin';
 const recoveriesPath = (organizationId: string | null, open: boolean) =>
   `${basePath(organizationId)}/phone-recoveries${open ? '' : '?open=false'}`;
+
+export function phoneChangeAction(organizationId: string, member?: string): Action {
+  return {
+    title: 'Change a phone number',
+    description:
+      'Check the member’s identity in person using their government-issued ID. The member must confirm the new number, and a Super Admin must approve the change.',
+    confirmation: 'Confirm that you checked the member’s identity in person and that the new number is correct.',
+    submitLabel: 'Request phone change',
+    successMessage: () => 'Phone change requested. Waiting for member confirmation and Super Admin review.',
+    fields: [
+      {
+        key: 'member', label: 'Member number or old phone number', minLength: 3, maxLength: 50,
+        ...(member ? { value: member, readOnly: true } : {}),
+      },
+      { key: 'newPhone', label: 'New phone number', minLength: 8, maxLength: 20 },
+      { key: 'verifiedInPerson', label: 'I verified the member’s identity in person', type: 'checkbox' },
+      { key: 'reason', label: 'Verification notes (staff only, omit ID numbers)', minLength: 10, maxLength: 4000 },
+    ],
+    submit: (values) =>
+      backend(`${basePath(organizationId)}/phone-recoveries`, 'POST', {
+        member: values.member,
+        newPhone: values.newPhone,
+        verifiedInPerson: values.verifiedInPerson === 'on',
+        reason: values.reason,
+      }),
+  };
+}
 
 /** Cases that have confirmed and wait on a decision. A null scope means every community. */
 export function useWaitingRecoveries(
@@ -221,33 +237,9 @@ export function PhoneRecoveries({
       submit: (values) => backend(path, 'POST', { notes: values.notes }),
     });
 
-  const openCase = () =>
-    openAction({
-      title: 'Change a phone number',
-      description:
-        'For someone who has lost their phone or SIM. See their ID in person first. Nothing changes until someone above you decides, and the document number is compared and not kept. Then ask them to sign in to the app with the new SIM and confirm with a code. A member with a basic phone can do this at your desk on any phone with the app: the code goes to their phone.',
-      submitLabel: 'Open case',
-      fields: [
-        { key: 'member', label: 'Member number or old phone number', minLength: 3, maxLength: 50 },
-        { key: 'newPhone', label: 'New phone number', minLength: 8, maxLength: 20 },
-        {
-          key: 'documentType',
-          label: 'ID document you saw',
-          value: 'AADHAAR_CARD',
-          choices: DOCUMENTS,
-        },
-        { key: 'documentNumber', label: 'Its number', minLength: 4, maxLength: 40 },
-        { key: 'reason', label: 'What you checked (staff only)', minLength: 10, maxLength: 4000 },
-      ],
-      submit: (values) =>
-        backend(`${base}/phone-recoveries`, 'POST', {
-          member: values.member,
-          newPhone: values.newPhone,
-          documentType: values.documentType,
-          documentNumber: values.documentNumber,
-          reason: values.reason,
-        }),
-    });
+  const openCase = () => {
+    if (organizationId) openAction(phoneChangeAction(organizationId));
+  };
 
   const caseBase = detail ? `${base}/phone-recoveries/${detail.id}` : null;
   const canDecideThis = (row: RecoverySummary) => isGlobal || (canDecide && !row.needsSuperAdmin);
@@ -355,12 +347,12 @@ export function PhoneRecoveries({
       </div>
 
       {/* Governance Banner */}
-      <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px', padding: '14px 16px', background: 'rgba(37, 99, 235, 0.05)', border: '1px solid rgba(37, 99, 235, 0.15)', borderRadius: '12px', marginBottom: '18px' }}>
-        <div style={{ color: 'var(--admin-link, #2563eb)', flexShrink: 0, marginTop: '2px' }}>
+      <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px', padding: '14px 16px', background: 'var(--admin-selected)', border: '1px solid var(--admin-accent-line)', borderRadius: '12px', marginBottom: '18px' }}>
+        <div style={{ color: 'var(--admin-link)', flexShrink: 0, marginTop: '2px' }}>
           <Icon name="phoneRecovery" size={20} />
         </div>
-        <div style={{ fontSize: '0.80rem', lineHeight: '1.45', color: 'var(--admin-copy, #334155)' }}>
-          <strong style={{ color: 'var(--admin-link, #1e3a8a)', display: 'block', marginBottom: '2px' }}>
+        <div style={{ fontSize: '0.80rem', lineHeight: '1.45', color: 'var(--admin-copy)' }}>
+          <strong style={{ color: 'var(--admin-link)', display: 'block', marginBottom: '2px' }}>
             Physical ID Verification & Anti-Hijack Guard
           </strong>
           A coordinator physically inspects the member&apos;s government ID in person, the new number confirms with an SMS code, and a Municipality Admin authorizes the migration. The account, wallets, and credits remain intact.
@@ -440,9 +432,7 @@ export function PhoneRecoveries({
             <strong>New number:</strong> <span className="mono">{detail.newPhone}</span>
           </p>
           <p>
-            <strong>{documentName(detail.documentType)}</strong> ending{' '}
-            <span className="mono">{detail.documentLast4}</span> ·{' '}
-            {DOCUMENT_RESULT[detail.documentResult]}
+            <strong>Identity verification:</strong> {DOCUMENT_RESULT[detail.documentResult]}
           </p>
           <p>
             <strong>What was checked:</strong> {detail.reason}

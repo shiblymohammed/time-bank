@@ -693,20 +693,10 @@ export class MembershipsService {
 
     await this.assertCanManageRole(organizationId, revokerId, grant.role, true);
 
-    if (grant.status === RoleGrantStatus.REVOKED) {
-      throw new BadRequestException('Role grant is already revoked');
-    }
-
-    grant.status = RoleGrantStatus.REVOKED;
-    grant.revokedAt = new Date();
-    grant.revokedBy = revokerId;
-    grant.revocationReason = dto.reason ?? null;
-    const saved = await this.roleGrantRepo.save(grant);
-
-    await this.auditService.logEvent({
+    const audit = {
       eventType: 'MEMBERSHIP_ROLE_REVOKED',
       actorId: revokerId,
-      targetId: saved.id,
+      targetId: grant.id,
       targetType: 'MEMBERSHIP_ROLE_GRANT',
       organizationId,
       ipAddress,
@@ -715,8 +705,33 @@ export class MembershipsService {
         membershipId,
         reason: dto.reason ?? null,
       },
-    });
+    };
+    const revoke = async (current: MembershipRoleGrant, repository: Repository<MembershipRoleGrant>) => {
+      if (current.status === RoleGrantStatus.REVOKED) {
+        throw new BadRequestException('Role grant is already revoked');
+      }
+      current.status = RoleGrantStatus.REVOKED;
+      current.revokedAt = new Date();
+      current.revokedBy = revokerId;
+      current.revocationReason = dto.reason ?? null;
+      return repository.save(current);
+    };
 
+    if (grant.role === UserRole.MERCHANT) {
+      return this.roleGrantRepo.manager.transaction(async (manager) => {
+        // Merchant writes and redemption approval take this same account lock before checking access.
+        await manager.query('SELECT id FROM users WHERE id=$1 FOR NO KEY UPDATE', [grant.membership.userId]);
+        const repository = manager.getRepository(MembershipRoleGrant);
+        const current = await repository.findOneBy({ id: roleGrantId, membershipId });
+        if (!current) throw new NotFoundException('Role grant not found in this organization');
+        const saved = await revoke(current, repository);
+        await this.auditService.logEvent(audit, manager);
+        return saved;
+      });
+    }
+
+    const saved = await revoke(grant, this.roleGrantRepo);
+    await this.auditService.logEvent(audit);
     return saved;
   }
 
@@ -804,6 +819,17 @@ export class MembershipsService {
       ipAddress,
     );
     return membership;
+  }
+
+  async getMembershipUserId(organizationId: string, membershipId: string): Promise<string> {
+    const membership = await this.membershipRepo.findOne({
+      where: { id: membershipId, organizationId },
+      select: ['id', 'userId'],
+    });
+    if (!membership) {
+      throw new NotFoundException('Membership not found in this organization');
+    }
+    return membership.userId;
   }
 
   async listMembershipDocuments(

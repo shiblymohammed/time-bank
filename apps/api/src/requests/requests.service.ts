@@ -25,7 +25,7 @@ import {
 } from '@ktb/shared-types';
 
 import { ServiceRequest } from './entities/service-request.entity';
-import { type ServiceRequestView, toRequestView } from './request-view';
+import { type ServiceRequestView, toRequestView, VISIT_CONTACT_STATUSES } from './request-view';
 import { RequestCancellation } from './entities/request-cancellation.entity';
 import { RequestRescheduleHistory } from './entities/request-reschedule.entity';
 import { OrganizationServiceCatalog } from '../catalogue/entities/organization-service-catalog.entity';
@@ -124,19 +124,53 @@ export class RequestsService {
       balanceAfterReservation: Math.max(0, (creditCents(summary.balanceCredits) - creditCents(maximumCredits)) / 100) };
   }
 
-  async requestPhoto(org: string, id: string, user: string): Promise<Buffer> {
-    const context = await this.authorizationService.evaluateOrganizationAccess(user,org);
+  async requestParticipantPhotoOwner(org: string, id: string, user: string, memberId: string) {
+    const context = await this.authorizationService.evaluateOrganizationAccess(user, org);
+    try {
+      const request = await this.getRequestById(org, id, user, context);
+      const isParticipant = request.beneficiaryMembership?.id === memberId ||
+        request.assignments?.some((assignment) =>
+          assignment.volunteerMembershipId === memberId &&
+          VISIT_CONTACT_STATUSES.includes(assignment.status),
+        );
+      if (!isParticipant) throw new NotFoundException('No participant photo');
+    } catch (error) {
+      if (!(error instanceof ForbiddenException) ||
+        context.membershipStatus !== MembershipStatus.APPROVED ||
+        !context.roles.includes(UserRole.VOLUNTEER)) throw error;
+      const assignment = await this.assignmentRepo.findOne({
+        where: {
+          organizationId: org,
+          serviceRequestId: id,
+          volunteerMembershipId: context.membershipId,
+          status: In(VISIT_CONTACT_STATUSES),
+        },
+        relations: ['serviceRequest'],
+      });
+      if (assignment?.serviceRequest?.beneficiaryMembershipId !== memberId) throw error;
+    }
+    const member = await this.membershipRepo.findOne({ where: { id: memberId, organizationId: org } });
+    if (!member) throw new NotFoundException('No participant photo');
+    return member.userId;
+  }
+
+  private async requireRequestMediaAccess(org: string, id: string, user: string) {
+    const context = await this.authorizationService.evaluateOrganizationAccess(user, org);
     try {
       await this.getRequestById(org,id,user,context);
     } catch (error) {
       if (!(error instanceof ForbiddenException) || context.membershipStatus!=='APPROVED' ||
         !context.roles.includes(UserRole.VOLUNTEER)) throw error;
-      const assignment = await this.assignmentRepo.findOne({where:{serviceRequestId:id,
+      const assignment = await this.assignmentRepo.findOne({where:{organizationId:org,serviceRequestId:id,
         volunteerMembershipId:context.membershipId,status:In([VolunteerAssignmentStatus.OFFERED,
           VolunteerAssignmentStatus.ACCEPTED,VolunteerAssignmentStatus.IN_PROGRESS,VolunteerAssignmentStatus.COMPLETED])}});
       if (!assignment || (assignment.status === VolunteerAssignmentStatus.OFFERED &&
         new Date(assignment.offerExpiresAt).getTime() <= Date.now())) throw error;
     }
+  }
+
+  async requestPhoto(org: string, id: string, user: string): Promise<Buffer> {
+    await this.requireRequestMediaAccess(org, id, user);
     const [photo] = await this.requestRepo.manager.query(
       'SELECT p.jpeg FROM service_request_photos p JOIN service_requests r ON r.id=p.request_id WHERE r.organization_id=$1 AND r.id=$2',[org,id]);
     if (!photo) throw new NotFoundException('No request photo');
@@ -195,13 +229,8 @@ export class RequestsService {
     id: string,
     user: string,
   ): Promise<{ audio: Buffer; mimeType: string; durationSeconds: number }> {
+    await this.requireRequestMediaAccess(org, id, user);
     await this.ensureVoiceNotesTable();
-    const context = await this.authorizationService.evaluateOrganizationAccess(user, org);
-    const isApprovedVolunteer =
-      context.membershipStatus === 'APPROVED' && context.roles.includes(UserRole.VOLUNTEER);
-    if (!isApprovedVolunteer) {
-      await this.getRequestById(org, id, user, context);
-    }
     const [note] = await this.requestRepo.manager.query(
       `SELECT v.audio, v.mime_type, v.duration_seconds
        FROM service_request_voice_notes v
@@ -670,6 +699,15 @@ export class RequestsService {
       })),
       total,
     };
+  }
+
+  async requestVoiceMetadata(requestId: string) {
+    await this.ensureVoiceNotesTable();
+    const [note] = await this.requestRepo.manager.query(
+      'SELECT duration_seconds FROM service_request_voice_notes WHERE request_id = $1',
+      [requestId],
+    );
+    return { hasVoiceNote: Boolean(note), voiceNoteDurationSeconds: Number(note?.duration_seconds ?? 0) };
   }
 
   async getRequestById(

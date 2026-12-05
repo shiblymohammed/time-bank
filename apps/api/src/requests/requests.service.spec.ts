@@ -48,6 +48,7 @@ const mockTimeLedger = {
 
 describe('RequestsService', () => {
   let service: RequestsService;
+  let authorization: AuthorizationService;
 
   const mockQueryBuilder = {
     leftJoinAndSelect: jest.fn().mockReturnThis(),
@@ -106,6 +107,7 @@ describe('RequestsService', () => {
 
   const mockAssignmentRepo = {
     find: jest.fn(),
+    findOne: jest.fn(),
     save: jest.fn((entity) => Promise.resolve(entity)),
   };
 
@@ -161,6 +163,7 @@ describe('RequestsService', () => {
     }).compile();
 
     service = module.get<RequestsService>(RequestsService);
+    authorization = module.get(AuthorizationService);
   });
 
   describe('createRequest (AT-M3-04, AT-M3-06, AT-M3-08, D#59, D#61)', () => {
@@ -738,6 +741,35 @@ describe('RequestsService', () => {
           reason: 'Reason',
         }),
       ).rejects.toThrow(BadRequestException);
+    });
+  });
+
+  describe('request participant photos', () => {
+    it('only shares the beneficiary photo with the volunteer assigned to the current visit', async () => {
+      const context = {
+        userId: 'vol-user',
+        membershipId: 'vol-1',
+        organizationId: 'org-1',
+        membershipStatus: MembershipStatus.APPROVED,
+        isSuperAdmin: false,
+        roles: [UserRole.VOLUNTEER],
+      };
+      jest.spyOn(authorization, 'evaluateOrganizationAccess').mockResolvedValue(context);
+      mockBeneficiariesService.verifyCaregiverProxyAccess
+        .mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+      mockRequestRepo.findOne.mockResolvedValue({ id: 'req-1', beneficiaryMembershipId: 'ben-1' });
+      mockAssignmentRepo.findOne
+        .mockResolvedValueOnce(null)
+        .mockResolvedValue({ serviceRequest: { beneficiaryMembershipId: 'ben-1' } });
+      mockMembershipRepo.findOne.mockResolvedValueOnce({ userId: 'ben-user' });
+
+      await expect(service.requestParticipantPhotoOwner('org-1', 'req-1', 'vol-user', 'ben-1'))
+        .rejects.toThrow(ForbiddenException);
+      await expect(service.requestParticipantPhotoOwner('org-1', 'req-1', 'vol-user', 'ben-1'))
+        .resolves.toBe('ben-user');
+      await expect(service.requestParticipantPhotoOwner('org-1', 'req-1', 'vol-user', 'other-member'))
+        .rejects.toThrow(ForbiddenException);
+      expect(mockMembershipRepo.findOne).toHaveBeenCalledTimes(1);
     });
   });
 

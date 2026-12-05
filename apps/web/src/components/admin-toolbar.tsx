@@ -38,12 +38,29 @@ export function useAdminTheme() {
 }
 
 export function AdminThemeButton({ theme, onChange }: { theme: Theme; onChange: (theme: Theme) => void }) {
-  const next = theme === 'dark' ? 'light' : 'dark';
-  const label = `Switch to ${next} mode`;
   return (
-    <button type="button" className="topbar-icon-button admin-theme-control" title={label} aria-label={label} onClick={() => onChange(next)}>
-      <Icon name={next === 'dark' ? 'moon' : 'sun'} size={18} />
-    </button>
+    <div className="ls-theme-switch" role="group" aria-label="Color theme">
+      <button
+        type="button"
+        className={`ls-theme-opt ${theme === 'light' ? 'is-light-active' : ''}`}
+        title="Light mode"
+        aria-label="Light mode"
+        aria-pressed={theme === 'light'}
+        onClick={() => onChange('light')}
+      >
+        <Icon name="sun" size={15} />
+      </button>
+      <button
+        type="button"
+        className={`ls-theme-opt ${theme === 'dark' ? 'is-dark-active' : ''}`}
+        title="Dark mode"
+        aria-label="Dark mode"
+        aria-pressed={theme === 'dark'}
+        onClick={() => onChange('dark')}
+      >
+        <Icon name="moon" size={15} />
+      </button>
+    </div>
   );
 }
 
@@ -95,12 +112,12 @@ export function AdminPageSearch<T extends string>({
       }}
     >
       <div className="admin-search-field">
-        <Icon name="search" size={16} />
+        <Icon name="search" size={15} />
         <input
           type="search"
           ref={input}
           aria-label="Find a dashboard page"
-          placeholder="Search..."
+          placeholder="Search pages & tools…"
           aria-keyshortcuts="Control+/ Meta+/"
           disabled={disabled}
           value={query}
@@ -116,20 +133,30 @@ export function AdminPageSearch<T extends string>({
             select(matches[0].id);
           }}
         />
+        {!query && (
+          <kbd className="ls-search-kbd" aria-hidden="true">
+            Ctrl /
+          </kbd>
+        )}
       </div>
       {open && !disabled && (
-        <div className="admin-search-results">
+        <div className="admin-search-results ls-search-popover">
           {matches.length ? (
             <ul>
               {matches.map((page) => (
                 <li key={page.id}>
                   <button type="button" onClick={() => select(page.id)}>
-                    <Icon name={page.icon} size={16} /> {page.text}
+                    <span className="ls-search-item-icon" aria-hidden="true">
+                      <Icon name={page.icon} size={15} />
+                    </span>
+                    <span>{page.text}</span>
                   </button>
                 </li>
               ))}
             </ul>
-          ) : <p role="status">No matching pages.</p>}
+          ) : (
+            <p role="status">No matching sections.</p>
+          )}
         </div>
       )}
     </div>

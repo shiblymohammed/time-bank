@@ -424,6 +424,7 @@ export enum PhoneRecoveryEventType {
 
 /** How the document staff saw compares with the one on record. Only a match skips a Super Admin. */
 export enum PhoneRecoveryDocumentResult {
+  MANUALLY_VERIFIED = 'MANUALLY_VERIFIED',
   MATCHED = 'MATCHED',
   DIFFERENT = 'DIFFERENT',
   NONE_ON_RECORD = 'NONE_ON_RECORD',

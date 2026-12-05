@@ -56,10 +56,11 @@ export class DonationsService {
     const toPool = dto.poolId !== undefined;
     const toMember =
       dto.recipientOrganizationId !== undefined || dto.recipientMembershipNumber !== undefined;
+    const recipientOrganizationId = localOnly ? orgId : dto.recipientOrganizationId;
     if (toPool === toMember) {
       throw new BadRequestException('Choose one recipient: a member or a community pool');
     }
-    if (toMember && (!dto.recipientOrganizationId || !dto.recipientMembershipNumber)) {
+    if (toMember && (!recipientOrganizationId || !dto.recipientMembershipNumber)) {
       throw new BadRequestException(
         'A member is found by their organization and membership number',
       );
@@ -70,11 +71,14 @@ export class DonationsService {
       let membership: OrganizationMembership | null = null;
       let pool: CommunityCreditPool | null = null;
       if (toMember) {
-        if (localOnly && (dto.recipientOrganizationId !== orgId || !dto.confirmedMembershipId)) {
+        if (localOnly && (
+          (dto.recipientOrganizationId !== undefined && dto.recipientOrganizationId !== orgId) ||
+          !dto.confirmedMembershipId
+        )) {
           throw new BadRequestException('Verify a recipient in this municipality before giving credits');
         }
         membership = await this.findRecipient(
-          manager, dto.recipientOrganizationId!, donorUserId,
+          manager, recipientOrganizationId!, donorUserId,
           { membershipNumber: dto.recipientMembershipNumber! },
         );
         if (localOnly && membership.id !== dto.confirmedMembershipId) {

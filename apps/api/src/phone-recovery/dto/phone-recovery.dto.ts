@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsEnum, IsOptional, IsString, Length } from 'class-validator';
+import { IsBoolean, IsEnum, IsOptional, IsString, Length, ValidateIf } from 'class-validator';
 import { IdentityDocumentType } from '@ktb/shared-types';
 
 export class OpenPhoneRecoveryDto {
@@ -13,14 +13,21 @@ export class OpenPhoneRecoveryDto {
   @Length(8, 20)
   newPhone!: string;
 
-  @ApiProperty({ enum: IdentityDocumentType, description: 'The ID document seen in person' })
-  @IsEnum(IdentityDocumentType)
-  documentType!: IdentityDocumentType;
+  @ApiPropertyOptional({ description: 'Staff checked the member’s identity in person' })
+  @IsOptional()
+  @IsBoolean()
+  verifiedInPerson?: boolean;
 
-  @ApiProperty({ description: 'Its number. Compared with the one on record, and never kept.' })
+  @ApiPropertyOptional({ description: 'Legacy document comparison' })
+  @ValidateIf((dto: OpenPhoneRecoveryDto) => dto.verifiedInPerson !== true)
+  @IsEnum(IdentityDocumentType)
+  documentType?: IdentityDocumentType;
+
+  @ApiPropertyOptional({ description: 'Legacy comparison value' })
+  @ValidateIf((dto: OpenPhoneRecoveryDto) => dto.verifiedInPerson !== true)
   @IsString()
   @Length(4, 40)
-  documentNumber!: string;
+  documentNumber?: string;
 
   @ApiProperty({ description: 'What was checked and how. Staff only.' })
   @IsString()

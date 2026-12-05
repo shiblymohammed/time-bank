@@ -50,7 +50,7 @@ import {
   openHelpCount,
   workedMinutes,
 } from './booking-recovery';
-import { safetyState } from '../requests/request-view';
+import { safetyState, VISIT_CONTACT_STATUSES } from '../requests/request-view';
 import {
   CANDIDATE_RANKING_STRATEGY,
   CandidateRankingStrategy,
@@ -749,8 +749,7 @@ export class MatchingService {
     // The address goes only to the volunteer who has taken the booking, and only while
     // the visit is ahead of them. An offer is sent to several people.
     const needsAddress = (status: VolunteerAssignmentStatus) =>
-      status === VolunteerAssignmentStatus.ACCEPTED ||
-      status === VolunteerAssignmentStatus.IN_PROGRESS;
+      VISIT_CONTACT_STATUSES.includes(status);
     const openRequestIds = assignments
       .filter((assignment) => needsAddress(assignment.status))
       .map((assignment) => assignment.serviceRequestId);
@@ -760,6 +759,16 @@ export class MatchingService {
           relations: ['volunteerMembership', 'volunteerMembership.user'],
         })
       : [];
+    const [voiceTable] = openRequestIds.length
+      ? await this.dataSource.query("SELECT to_regclass('service_request_voice_notes') AS name")
+      : [];
+    const voiceRows: { request_id: string; duration_seconds: number }[] = voiceTable?.name
+      ? await this.dataSource.query(
+          'SELECT request_id, duration_seconds FROM service_request_voice_notes WHERE request_id = ANY($1::uuid[])',
+          [openRequestIds],
+        )
+      : [];
+    const voiceByRequest = new Map(voiceRows.map((row) => [row.request_id, Number(row.duration_seconds)]));
     const completedIds = assignments
       .filter((assignment) => assignment.confirmedAt != null)
       .map((assignment) => assignment.id);
@@ -821,6 +830,8 @@ export class MatchingService {
             ...(needsAddress(assignment.status)
               ? {
                   beneficiaryNotes: assignment.serviceRequest.beneficiaryNotes ?? null,
+                  hasVoiceNote: voiceByRequest.has(assignment.serviceRequestId),
+                  voiceNoteDurationSeconds: voiceByRequest.get(assignment.serviceRequestId) ?? 0,
                   locationLandmark: assignment.serviceRequest.locationLandmark ?? null,
                   preparationNotes:
                     assignment.serviceRequest.serviceCatalog?.localInstructionsEn ?? null,
@@ -838,7 +849,10 @@ export class MatchingService {
             // Who they are helping, and how to call them, once the visit is theirs.
             beneficiary: needsAddress(assignment.status)
               ? {
+                  membershipId: assignment.serviceRequest.beneficiaryMembershipId,
+                  membershipNumber: assignment.serviceRequest.beneficiaryMembership?.membershipNumber ?? null,
                   fullName: assignment.serviceRequest.beneficiaryMembership?.user?.fullName ?? null,
+                  hasPhoto: Boolean(assignment.serviceRequest.beneficiaryMembership?.user?.profilePhotoId),
                   phoneE164:
                     assignment.serviceRequest.beneficiaryMembership?.user?.phoneE164 ?? null,
                 }

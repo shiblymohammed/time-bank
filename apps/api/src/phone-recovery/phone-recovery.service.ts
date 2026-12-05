@@ -115,12 +115,9 @@ export class PhoneRecoveryService {
           throw new ConflictException('A case for this person or this number is already open');
         }
 
-        const document = await this.people.compareDocument(
-          manager,
-          user.id,
-          dto.documentType,
-          dto.documentNumber,
-        );
+        const document = dto.verifiedInPerson === true
+          ? { documentType: 'MANUAL_ID_CHECK', last4: '', result: PhoneRecoveryDocumentResult.MANUALLY_VERIFIED }
+          : await this.people.compareDocument(manager, user.id, dto.documentType!, dto.documentNumber!);
         const communities: { count: string }[] = await manager.query(
           `SELECT count(*) FROM organization_memberships
            WHERE user_id = $1 AND status IN ('APPROVED', 'SUSPENDED')`,

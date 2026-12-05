@@ -1,68 +1,81 @@
-/* Shared administration shell and dashboard palette (aligned with Flutter AppColors). */
+/* Shared administration shell and dashboard palette — Misty Sage BG (#E1ECEA), Deep Blue Gradient Sidebar, Pine Green, Orange & Red. */
 [data-admin-theme] {
-  --admin-page: #f8faff;
-  --admin-nav: #f3f6ff;
-  --admin-toolbar: #ffffff;
+  --admin-page: #e1ecea;
+  --admin-nav: linear-gradient(165deg, #1b3c9c, #14275a 54%, #0b1220);
+  --admin-toolbar: #fffbf4;
+  --admin-blue: #254bb3;
+  --admin-blue-fill: #1b3c9c;
+  --admin-blue-tint: #eaf0ff;
+  --admin-control: #fffdf9;
+  --admin-control-line: #d7e0f1;
   --admin-panel: #ffffff;
   --admin-raised: #ffffff;
-  --admin-subtle: #f3f6ff;
-  --admin-input: #f3f6ff;
-  --admin-hover: #e8f0ff;
-  --admin-line: #d9e1f0;
-  --admin-strong-line: #b8d1ff;
-  --admin-ink: #0b1220;
-  --admin-copy: #6b778c;
-  --admin-nav-ink: #3b4756;
-  --admin-accent: #578af9;
-  --admin-accent-hover: #2f63e6;
-  --admin-link: #2f63e6;
-  --admin-selected: #e8f0ff;
-  --admin-accent-line: #b8d1ff;
-  --admin-active: #22c55e;
-  --admin-success: #116932;
-  --admin-success-tint: #e4f8ec;
-  --admin-warning: #c25e00;
-  --admin-warning-tint: #fff3e6;
-  --admin-danger: #a92b2f;
-  --admin-danger-tint: #fde9e9;
-  --admin-series-users: #578af9;
-  --admin-series-memberships: #2f63e6;
-  --admin-series-organizations: #22c55e;
-  --admin-popover-shadow: 0 8px 24px rgba(11, 18, 32, .12);
-  --sidebar-width: 248px;
+  --admin-subtle: #e5eeec;
+  --admin-input: #ffffff;
+  --admin-hover: #d5e4e1;
+  --admin-line: #cfdfdc;
+  --admin-strong-line: #b6ccc8;
+  --admin-ink: #1e2d2b;
+  --admin-copy: #586c69;
+  --admin-nav-ink: #2c3e3b;
+  --admin-accent: #0a7c66;
+  --admin-accent-hover: #086653;
+  --admin-link: #0a7c66;
+  --admin-selected: #d6ede7;
+  --admin-accent-line: #a7d6ca;
+  --admin-active: #0a7c66;
+  --admin-success: #0a7c66;
+  --admin-success-tint: #d5eedc;
+  --admin-warning: #a13e00;
+  --admin-warning-solid: #ff8400;
+  --admin-warning-tint: #fff1e4;
+  --admin-danger: #dc2626;
+  --admin-danger-tint: #ffd6d4;
+  --admin-series-users: #0a7c66;
+  --admin-series-memberships: var(--admin-warning-solid);
+  --admin-series-organizations: #354446;
+  --admin-popover-shadow: 0 8px 24px rgba(30, 45, 43, .10);
+  --sidebar-width: 272px;
 }
 
 [data-admin-theme='dark'] {
-  --admin-page: #25293c;
-  --admin-nav: #303347;
-  --admin-toolbar: #25293c;
-  --admin-panel: #2e3247;
-  --admin-raised: #35394f;
-  --admin-subtle: #35394f;
-  --admin-input: #292d41;
-  --admin-hover: #393d53;
-  --admin-line: #44485e;
-  --admin-strong-line: #555a72;
-  --admin-ink: #f5f6fa;
-  --admin-copy: #a9aec0;
-  --admin-nav-ink: #d7d9e4;
-  --admin-link: #baccff;
-  --admin-selected: #343f60;
-  --admin-accent-line: #566b94;
-  --admin-active: #79dcb1;
-  --admin-success: #79dcb1;
-  --admin-success-tint: #263e3c;
-  --admin-warning: #ffd28a;
-  --admin-warning-tint: #463a32;
-  --admin-danger: #ffadb8;
-  --admin-danger-tint: #49333f;
-  --admin-series-users: #a0bdff;
-  --admin-series-memberships: #89c4ff;
-  --admin-series-organizations: #79dcb1;
-  --admin-popover-shadow: 0 8px 24px rgba(9, 11, 22, .32);
+  --admin-page: #16171a;
+  --admin-toolbar: #152037;
+  --admin-blue: #a8c3ff;
+  --admin-blue-fill: #244db4;
+  --admin-blue-tint: #243652;
+  --admin-control: #1c2940;
+  --admin-control-line: #374867;
+  --admin-panel: #1c1d21;
+  --admin-raised: #222429;
+  --admin-subtle: #23252a;
+  --admin-input: #202227;
+  --admin-hover: #2a2c32;
+  --admin-line: #2d3037;
+  --admin-strong-line: #3d414a;
+  --admin-ink: #f3f4f6;
+  --admin-copy: #9a9fa8;
+  --admin-nav-ink: #d4d7de;
+  --admin-accent: #0a7c66;
+  --admin-accent-hover: #086653;
+  --admin-link: #2eb89a;
+  --admin-selected: rgba(10, 124, 102, 0.20);
+  --admin-accent-line: rgba(46, 184, 154, 0.34);
+  --admin-active: #0a7c66;
+  --admin-success: #2eb89a;
+  --admin-success-tint: rgba(10, 124, 102, 0.18);
+  --admin-warning: #ffad66;
+  --admin-warning-solid: #ff8400;
+  --admin-warning-tint: rgba(255, 132, 0, 0.16);
+  --admin-danger: #f87171;
+  --admin-danger-tint: rgba(220, 38, 38, 0.18);
+  --admin-series-users: #2eb89a;
+  --admin-series-memberships: var(--admin-warning-solid);
+  --admin-series-organizations: #d4d7de;
+  --admin-popover-shadow: 0 10px 28px rgba(0, 0, 0, .45);
 }
 
-:is(.app-container, .drawer, .wallet-modal-backdrop)[data-admin-theme] {
+:is(.app-container, .drawer, .wallet-modal-backdrop, .pw-modal-backdrop)[data-admin-theme] {
   --bg-page: var(--admin-page);
   --bg-surface: var(--admin-panel);
   --bg-subtle: var(--admin-subtle);
@@ -73,9 +86,10 @@
   --text-muted: var(--admin-copy);
   --text-faint: var(--admin-copy);
   --primary: var(--admin-accent);
+  --on-primary: #ffffff;
   --primary-hover: var(--admin-accent-hover);
   --primary-tint: var(--admin-selected);
-  --primary-ring: color-mix(in srgb, var(--admin-link) 28%, transparent);
+  --primary-ring: color-mix(in srgb, var(--admin-accent) 26%, transparent);
   --success: var(--admin-success);
   --success-tint: var(--admin-success-tint);
   --warning: var(--admin-warning);
@@ -544,13 +558,13 @@
 [data-admin-overview] {
   --overview-blue: #386db7;
   --overview-green: #237453;
-  --overview-amber: #875000;
+  --overview-amber: #a13e00;
 }
 
 [data-admin-overview][data-admin-theme='dark'] {
   --overview-blue: #9bc5ff;
   --overview-green: #79dcb1;
-  --overview-amber: #ffd28a;
+  --overview-amber: #ffad66;
 }
 
 .super-dashboard-error,
@@ -861,12 +875,12 @@ button.super-kpi:hover,
 
 .admin-loader-screen[data-admin-theme='system'] {
   color-scheme: light dark;
-  --admin-page: light-dark(#f8faff, #25293c);
-  --admin-panel: light-dark(#ffffff, #2e3247);
-  --admin-line: light-dark(#e2e8f0, #3f445c);
-  --admin-ink: light-dark(#0f172a, #f5f6fa);
-  --admin-copy: light-dark(#64748b, #94a3b8);
-  --admin-link: light-dark(#2f63e6, #60a5fa);
+  --admin-page: light-dark(#e1ecea, #141517);
+  --admin-panel: light-dark(#ffffff, #1c1d21);
+  --admin-line: light-dark(#cfdfdc, #2d3037);
+  --admin-ink: light-dark(#1e2d2b, #f3f4f6);
+  --admin-copy: light-dark(#586c69, #9a9fa8);
+  --admin-link: light-dark(#0a7c66, #2eb89a);
 }
 
 html[data-admin-startup-theme='light'] .admin-loader-screen[data-admin-theme='system'] {
@@ -895,14 +909,14 @@ html[data-admin-startup-theme='dark'] .admin-loader-screen[data-admin-theme='sys
 html[data-admin-startup-theme='dark'] .admin-loader-screen[data-admin-theme='system'] .admin-loader-logo {
   padding: 8px 14px;
   border-radius: 10px;
-  background: #f3f6ff;
+  background: #f1efe8;
 }
 
 @media (prefers-color-scheme: dark) {
   html:not([data-admin-startup-theme='light']) .admin-loader-screen[data-admin-theme='system'] .admin-loader-logo {
     padding: 8px 14px;
     border-radius: 10px;
-    background: #f3f6ff;
+    background: #f1efe8;
   }
 }
 

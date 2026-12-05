@@ -5,6 +5,7 @@ export type Field = {
   options?: string[];
   choices?: { value: string; label: string }[];
   optional?: boolean;
+  readOnly?: boolean;
   type?: string;
   pattern?: string;
   min?: string;
@@ -16,6 +17,7 @@ export type Field = {
 export type Action = {
   title: string;
   description?: string;
+  confirmation?: string;
   /** Text on the confirm button; defaults to "Save". */
   submitLabel?: string;
   fields: Field[];

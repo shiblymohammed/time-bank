@@ -80,7 +80,9 @@ export function toRequestView(
           id: beneficiaryMembership.id,
           membershipNumber: beneficiaryMembership.membershipNumber ?? null,
           fullName: beneficiaryMembership.user?.fullName ?? null,
-          ...(isStaff && { hasPhoto: Boolean(beneficiaryMembership.user?.profilePhotoId) }),
+          ...((isStaff || beneficiaryMembership.user?.profilePhotoId) && {
+            hasPhoto: Boolean(beneficiaryMembership.user?.profilePhotoId),
+          }),
         }
       : undefined,
     assignments: assignments
@@ -94,6 +96,8 @@ export function toRequestView(
           ? {
               fullName: assignment.volunteerMembership.user?.fullName ?? null,
               membershipNumber: assignment.volunteerMembership.membershipNumber ?? null,
+              hasPhoto: VISIT_CONTACT_STATUSES.includes(assignment.status) &&
+                Boolean(assignment.volunteerMembership.user?.profilePhotoId),
               phoneE164:
                 isStaff || VISIT_CONTACT_STATUSES.includes(assignment.status)
                   ? (assignment.volunteerMembership.user?.phoneE164 ?? null)

@@ -1,32 +1,32 @@
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 
-/* Light surfaces with the shared primary blue. */
+/* Misty Sage BG (#E1ECEA) + Muted Pine-Slate + Pine Green, Yellow, Red palette. */
 :root {
-  --bg-page: #f7f7f9;
+  --bg-page: #e1ecea;
   --bg-surface: #ffffff;
-  --bg-subtle: #f3f2f7;
-  --bg-hover: #f6f5fa;
+  --bg-subtle: #e5eeec;
+  --bg-hover: #d5e4e1;
 
-  --border: #e7e5ee;
-  --border-strong: #d6d3e0;
+  --border: #cfdfdc;
+  --border-strong: #b6ccc8;
 
-  --primary: #578AF9;
-  --on-primary: #171a27;
-  --primary-hover: #497de8;
-  --primary-tint: #eef3fe;
-  --primary-ring: rgba(87, 138, 249, 0.18);
+  --primary: #0a7c66;
+  --on-primary: #ffffff;
+  --primary-hover: #086653;
+  --primary-tint: #d6ede7;
+  --primary-ring: rgba(10, 124, 102, 0.2);
 
-  --success: #15803d;
-  --success-tint: #ecfdf3;
-  --warning: #b45309;
-  --warning-tint: #fff7e6;
-  --danger: #c81e1e;
-  --danger-tint: #fef2f2;
-  --neutral-tint: #f1f0f5;
+  --success: #0a7c66;
+  --success-tint: #d5eedc;
+  --warning: #a16207;
+  --warning-tint: #fdf3d0;
+  --danger: #dc2626;
+  --danger-tint: #ffd6d4;
+  --neutral-tint: #e5eeec;
 
-  --text-main: #17112a;
-  --text-muted: #5f5a6e;
-  --text-faint: #8c8799;
+  --text-main: #1e2d2b;
+  --text-muted: #586c69;
+  --text-faint: #758a86;
 
   --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: ui-monospace, 'SFMono-Regular', Consolas, monospace;

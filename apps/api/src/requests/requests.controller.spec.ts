@@ -13,6 +13,7 @@ describe('RequestsController', () => {
     createRequest: jest.fn(),
     listRequests: jest.fn(),
     getRequestById: jest.fn(),
+    requestVoiceMetadata: jest.fn(),
     cancelRequest: jest.fn(),
     rescheduleRequest: jest.fn(),
   };
@@ -115,9 +116,14 @@ describe('RequestsController', () => {
   describe('getRequest', () => {
     it('gets request details by id', async () => {
       mockRequestsService.getRequestById.mockResolvedValue({ id: 'req-1' });
+      mockRequestsService.requestVoiceMetadata.mockResolvedValue({
+        hasVoiceNote: true,
+        voiceNoteDurationSeconds: 12,
+      });
 
       const result = await controller.getRequest('org-1', 'req-1', 'user-1', mockRequest);
-      expect(result).toEqual({ id: 'req-1' });
+      expect(result).toEqual({ id: 'req-1', hasVoiceNote: true, voiceNoteDurationSeconds: 12 });
+      expect(mockRequestsService.requestVoiceMetadata).toHaveBeenCalledWith('req-1');
       expect(mockRequestsService.getRequestById).toHaveBeenCalledWith(
         'org-1',
         'req-1',

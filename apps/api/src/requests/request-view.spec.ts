@@ -46,7 +46,7 @@ describe('visitStage', () => {
 });
 
 describe('toRequestView contact sharing', () => {
-  const person = { fullName: 'Asha Menon', phoneE164: '+919800000001' };
+  const person = { fullName: 'Asha Menon', phoneE164: '+919800000001', profilePhotoId: 'photo-version' };
   const request = (status: VolunteerAssignmentStatus) =>
     ({
       id: 'req-1',
@@ -69,6 +69,7 @@ describe('toRequestView contact sharing', () => {
       fullName: 'Asha Menon',
       membershipNumber: 'KTB-2',
       phoneE164: '+919800000001',
+      hasPhoto: true,
     });
   });
 
@@ -76,6 +77,7 @@ describe('toRequestView contact sharing', () => {
     const view = toRequestView(request(VolunteerAssignmentStatus.COMPLETED), false) as any;
     expect(view.assignments[0].volunteer.fullName).toBe('Asha Menon');
     expect(view.assignments[0].volunteer.phoneE164).toBeNull();
+    expect(view.assignments[0].volunteer.hasPhoto).toBe(false);
   });
 
   it('lets staff see the phone at any stage', () => {

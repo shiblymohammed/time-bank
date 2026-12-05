@@ -9,6 +9,8 @@ import {
   UseGuards,
   ParseUUIDPipe,
   ForbiddenException,
+  NotFoundException,
+  Optional,
   UseInterceptors,
   UploadedFile,
   Res,
@@ -16,7 +18,7 @@ import {
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
 import { Request, Response } from 'express';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { PROFILE_PHOTO_MAX_BYTES } from '../identity/profile-photo.service';
+import { PROFILE_PHOTO_MAX_BYTES, ProfilePhotoService } from '../identity/profile-photo.service';
 import { CreationChannel, UserRole } from '@ktb/shared-types';
 
 import { RequestsService } from './requests.service';
@@ -37,7 +39,10 @@ import { CurrentUserId } from '../authorization/decorators/current-user.decorato
 @ApiBearerAuth('JWT-auth')
 @Controller('organizations/:id/requests')
 export class RequestsController {
-  constructor(private readonly requestsService: RequestsService) {}
+  constructor(
+    private readonly requestsService: RequestsService,
+    @Optional() private readonly photos?: ProfilePhotoService,
+  ) {}
 
   @Get('credit-quote')
   @UseGuards(AuthGuard, OrganizationAccessGuard)
@@ -124,6 +129,26 @@ export class RequestsController {
     return response.send(bytes);
   }
 
+  @Get(':requestId/participant-photo/:membershipId')
+  @UseGuards(AuthGuard, OrganizationAccessGuard)
+  async participantPhoto(
+    @Param('id', ParseUUIDPipe) org: string,
+    @Param('requestId', ParseUUIDPipe) id: string,
+    @Param('membershipId', ParseUUIDPipe) membershipId: string,
+    @CurrentUserId() user: string,
+    @Res() response: Response,
+  ) {
+    const owner = await this.requestsService.requestParticipantPhotoOwner(org, id, user, membershipId);
+    if (!this.photos) throw new NotFoundException('No participant photo');
+    const bytes = await this.photos.read(owner);
+    response.set({
+      'Cache-Control': 'private, no-store',
+      'Content-Type': 'image/jpeg',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    return response.send(bytes);
+  }
+
   @Post(':requestId/voice-note')
   @UseInterceptors(
     FileInterceptor('file', {
@@ -177,13 +202,14 @@ export class RequestsController {
     @Req() req: Request,
   ) {
     const membershipContext = (req as any).organizationMembership;
-    return this.requestsService.getRequestById(
+    const request = await this.requestsService.getRequestById(
       organizationId,
       requestId,
       userId,
       membershipContext,
       req.ip ?? req.socket.remoteAddress,
     );
+    return { ...request, ...await this.requestsService.requestVoiceMetadata(requestId) };
   }
 
   @Post(':requestId/cancel')

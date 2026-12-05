@@ -42,7 +42,7 @@ type Alert = {
   visits: Visit[];
 };
 
-const REFRESH_MS = 30_000;
+const REFRESH_MS = 60_000;
 const NOTES_FIELD = {
   key: 'notes',
   label: 'What you checked or decided',
@@ -372,7 +372,7 @@ export function SafetyAlerts({
             </div>
 
             {alert.visits.some((visit) => visit.creditsPending) && (
-              <p className="help-text" style={{ padding: '8px 12px', background: 'var(--admin-selected, #eff6ff)', borderRadius: '8px', border: '1px solid var(--admin-accent-line, #dbeafe)', color: '#1d4ed8', margin: '0 0 12px' }}>
+              <p className="help-text" style={{ padding: '8px 12px', background: 'var(--admin-warning-tint)', borderRadius: '8px', border: '1px solid rgba(245, 179, 1, 0.45)', color: 'var(--admin-warning)', margin: '0 0 12px' }}>
                 ℹ️ No credits are paid until you decide. Use Pay for visit or Not delivered on this request in Requests &amp; matching.
               </p>
             )}

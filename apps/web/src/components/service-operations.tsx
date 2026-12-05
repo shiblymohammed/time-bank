@@ -54,11 +54,39 @@ interface Props {
   organizationId: string | null;
   organizations?: OrgOption[];
   onSelectOrganization?: (orgId: string) => void;
-  bookings: ReactNode;
+  bookings?: ReactNode;
+  /** Focused single-section mode used by restructured workspaces (M2). */
+  mode?: 'full' | 'bookings' | 'skills' | 'beneficiaries' | 'zones';
   /** Central catalogue writes are Super Admin only; hide them from local staff. */
   isGlobal: boolean;
   onError: (cause: unknown) => void;
   dashboardRevision: number;
+}
+
+export function usePendingSkillReviews(
+  enabled: boolean,
+  organizationId: string | null,
+  revision: number,
+): number {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    if (!enabled || !organizationId) {
+      setCount(0);
+      return;
+    }
+    const controller = new AbortController();
+    api<PendingSkillRow[]>(`/api/organizations/${organizationId}/volunteers/skills/pending`, {
+      signal: controller.signal,
+    })
+      .then((rows) => {
+        if (!controller.signal.aborted) setCount(Array.isArray(rows) ? rows.length : 0);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setCount(0);
+      });
+    return () => controller.abort();
+  }, [enabled, organizationId, revision]);
+  return count;
 }
 
 function Field({
@@ -176,14 +204,33 @@ export function ServiceOperations({
   organizations = [],
   onSelectOrganization,
   bookings,
+  mode = 'full',
   isGlobal,
   onError,
   dashboardRevision,
 }: Props) {
-  const [section, setSection] = useState(organizationId ? 'bookings' : 'catalogue');
+  const isFocusedMode = mode !== 'full';
+  const [section, setSection] = useState(
+    isFocusedMode ? mode : organizationId ? 'bookings' : 'catalogue',
+  );
+  useEffect(() => {
+    if (isFocusedMode) setSection(mode);
+  }, [isFocusedMode, mode]);
   const [beneficiaryTask, setBeneficiaryTask] = useState<
     'lookup' | 'limits' | 'caregivers'
   >('lookup');
+  const [zoneActionPanel, setZoneActionPanel] = useState<'none' | 'create' | 'centre' | 'assign' | 'coverage'>('none');
+  const [zoneFilter, setZoneFilter] = useState<'ALL' | 'ACTIVE' | 'NEARBY'>('ALL');
+  const [zoneSearch, setZoneSearch] = useState('');
+
+  useEffect(() => {
+    if (zoneActionPanel === 'none') return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setZoneActionPanel('none');
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [zoneActionPanel]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [services, setServices] = useState<Service[]>([]);
   const [proposals, setProposals] = useState<Proposal[]>([]);
@@ -218,7 +265,8 @@ export function ServiceOperations({
   const sectionDescriptions: Record<string, string> = {
     catalogue: 'Manage shared service definitions and review community proposals.',
     beneficiaries: 'Beneficiary request access follows approved membership. Manage request limits and caregiver access here.',
-    zones: 'Set up operational zones and manage volunteer coverage and skills.',
+    zones: 'Set up operational zones and manage volunteer coverage.',
+    skills: 'Review and verify volunteer skill submissions from the mobile app.',
     profile: 'View the staff account and organization access used for this session.',
   };
 
@@ -398,12 +446,13 @@ export function ServiceOperations({
   );
 
   if (section === 'bookings') {
-    return <section className="ops">{navigation}{bookings}</section>;
+    return <section className="ops">{!isFocusedMode && navigation}{bookings}</section>;
   }
 
   return (
-    <section className="ops" aria-busy={loading || busy}>
-      {/* Summary KPI Row */}
+    <section className={`ops ${mode === 'zones' ? 'wz-ops-flush' : ''}`} aria-busy={loading || busy}>
+      {/* Summary KPI Row (legacy full mode only) */}
+      {!isFocusedMode && (
       <div className="coordinator-kpi-row" style={{ marginBottom: '18px' }}>
         <button
           type="button"
@@ -505,9 +554,11 @@ export function ServiceOperations({
           </div>
         </button>
       </div>
+      )}
 
-      {navigation}
-      {/* SECTION HEADING */}
+      {!isFocusedMode && navigation}
+      {/* SECTION HEADING (legacy full mode only) */}
+      {!isFocusedMode && (
       <div className="ops-section-heading">
         <div>
           <span className="ops-section-kicker">Service Operations</span>
@@ -521,6 +572,7 @@ export function ServiceOperations({
           <span>{organizationId ? 'Organization Workspace' : 'Central Workspace'}</span>
         </span>
       </div>
+      )}
 
       {error && (
         <div className="ih-banner is-error" role="alert">
@@ -1156,202 +1208,205 @@ export function ServiceOperations({
         )}
 
         {/* ─────────────────────────────────────────────────────────────
-            TAB 3: ZONES & VOLUNTEERS
+            TAB 3: ZONES & VOLUNTEERS (Compact table + centered modals)
         ───────────────────────────────────────────────────────────── */}
-        {organizationId && section === 'zones' && (
-          <>
-            {/* VOLUNTEER LOOKUP & AVAILABILITY */}
-            <div className="ops-card">
-              <ActionForm
-                title="Look Up Volunteer Profile"
-                submit="Load Profile, Skills & Coverage"
-                onSubmit={(data) =>
-                  run(async () => {
-                    setVolunteer(null);
-                    const id = str(data, 'membershipId');
-                    const [availability, skills, assignedZones] = await Promise.all([
-                      api<{
-                        isAvailableImmediate: boolean;
-                        maxTravelRadiusKm: number;
-                        preferredWardNumbers: string[];
-                      }>(`${base}/volunteers/${id}/availability`),
-                      api<{ id: string; skillCode: string; status: string }[]>(
-                        `${base}/volunteers/${id}/skills`,
-                      ),
-                      api<{ id: string; zoneId: string; zone?: { name: string } }[]>(
-                        `${base}/volunteers/${id}/zones`,
-                      ),
-                    ]);
-                    setVolunteer({ id, availability, skills, zones: assignedZones });
-                  })
-                }
-              >
-                <Select name="membershipId" label="Select Volunteer Member">
-                  {memberOptions}
-                </Select>
-              </ActionForm>
-            </div>
+        {organizationId && section === 'zones' && (() => {
+          const activeZonesCount = zones.filter((z) => z.isActive).length;
+          const nearbyZonesCount = zones.filter((z) => z.nearbyVisible).length;
+          const zq = zoneSearch.trim().toLowerCase();
+          const filteredZones = zones.filter((z) => {
+            if (zoneFilter === 'ACTIVE' && !z.isActive) return false;
+            if (zoneFilter === 'NEARBY' && !z.nearbyVisible) return false;
+            if (!zq) return true;
+            return (
+              z.name.toLowerCase().includes(zq) ||
+              z.code.toLowerCase().includes(zq) ||
+              z.wardNumbers.some((w) => w.toLowerCase().includes(zq))
+            );
+          });
 
-            {volunteer && (
-              <div className="ops-card" style={{ borderLeft: '4px solid #0052ff' }}>
-                <div className="ops-card-header">
-                  <h3 className="ops-card-title">
-                    <Icon name="memberships" />
-                    <span>Volunteer Information</span>
-                  </h3>
-                  <span
-                    className={`status-badge ${
-                      volunteer.availability.isAvailableImmediate
-                        ? 'status-active'
-                        : 'status-draft'
-                    }`}
-                  >
-                    {volunteer.availability.isAvailableImmediate
-                      ? '● Immediate Dispatch'
-                      : 'Scheduled Only'}
-                  </span>
+          return (
+            <div className="wz-panel">
+              {/* Flush 3-Stat Hairline Strip */}
+              <div className="pw-stat-strip wz-stat-strip-3" role="region" aria-label="Operational zones summary">
+                <button
+                  type="button"
+                  className={`pw-stat-cell ${zoneFilter === 'ALL' ? 'is-selected' : ''}`}
+                  onClick={() => setZoneFilter('ALL')}
+                >
+                  <span className="pw-stat-label">Operational zones</span>
+                  <strong className="pw-stat-value">{zones.length.toLocaleString('en-IN')}</strong>
+                </button>
+                <button
+                  type="button"
+                  className={`pw-stat-cell is-emerald ${zoneFilter === 'ACTIVE' ? 'is-selected' : ''}`}
+                  onClick={() => setZoneFilter(zoneFilter === 'ACTIVE' ? 'ALL' : 'ACTIVE')}
+                >
+                  <span className="pw-stat-label">Active zones</span>
+                  <strong className="pw-stat-value">{activeZonesCount.toLocaleString('en-IN')}</strong>
+                </button>
+                <button
+                  type="button"
+                  className={`pw-stat-cell is-amber ${zoneFilter === 'NEARBY' ? 'is-selected' : ''}`}
+                  onClick={() => setZoneFilter(zoneFilter === 'NEARBY' ? 'ALL' : 'NEARBY')}
+                >
+                  <span className="pw-stat-label">Shown in Nearby</span>
+                  <strong className="pw-stat-value">{nearbyZonesCount.toLocaleString('en-IN')}</strong>
+                </button>
+              </div>
+
+              {/* Single-Row Filter & Action Toolbar */}
+              <div className="pw-filter-bar">
+                <div className="pw-status-pills" role="group" aria-label="Filter zones">
+                  {(
+                    [
+                      { value: 'ALL', label: 'All' },
+                      { value: 'ACTIVE', label: 'Active' },
+                      { value: 'NEARBY', label: 'Shown in Nearby' },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.value}
+                      type="button"
+                      className="pw-pill-btn"
+                      aria-pressed={zoneFilter === item.value}
+                      onClick={() => setZoneFilter(item.value)}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
                 </div>
 
-                <div className="profile-grid">
-                  <div className="profile-item">
-                    <span className="profile-item-label">Travel Radius</span>
-                    <span className="profile-item-val">
-                      🚗 {volunteer.availability.maxTravelRadiusKm} km
-                    </span>
-                  </div>
-                  <div className="profile-item">
-                    <span className="profile-item-label">Preferred Wards</span>
-                    <span className="profile-item-val">
-                      {volunteer.availability.preferredWardNumbers.length > 0
-                        ? volunteer.availability.preferredWardNumbers.join(', ')
-                        : 'Any ward'}
-                    </span>
-                  </div>
-                  <div className="profile-item">
-                    <span className="profile-item-label">Verified Skills</span>
-                    <span className="profile-item-val">
-                      {volunteer.skills.length > 0
-                        ? volunteer.skills.map((s) => s.skillCode).join(', ')
-                        : 'None registered'}
-                    </span>
-                  </div>
-                  <div className="profile-item">
-                    <span className="profile-item-label">Assigned Zones</span>
-                    <span className="profile-item-val">
-                      {volunteer.zones.length > 0
-                        ? volunteer.zones.map((z) => z.zone?.name ?? z.zoneId).join(', ')
-                        : 'None assigned'}
-                    </span>
-                  </div>
-                </div>
-
-                <div style={{ marginTop: 16 }}>
-                  <ActionForm
-                    key={volunteer.id}
-                    title="Update Volunteer Availability"
-                    submit="Save Availability"
-                    onSubmit={(data) =>
-                      save(
-                        `${base}/volunteers/${volunteer.id}/availability`,
-                        {
-                          isAvailableImmediate: str(data, 'available') === 'true',
-                          maxTravelRadiusKm: number(data, 'radius'),
-                          preferredWardNumbers: list(data, 'wards'),
-                        },
-                        'PUT',
-                      )
-                    }
-                  >
-                    <label className="ops-field">
-                      Available immediately
-                      <select
-                        name="available"
-                        className="form-input"
-                        defaultValue={String(volunteer.availability.isAvailableImmediate)}
+                <div className="pw-filter-right">
+                  <label className="pw-search-wrap">
+                    <Icon name="search" size={14} />
+                    <input
+                      type="search"
+                      placeholder="Search zone, code, ward…"
+                      aria-label="Search zones"
+                      value={zoneSearch}
+                      onChange={(e) => setZoneSearch(e.target.value)}
+                    />
+                    {zoneSearch && (
+                      <button
+                        type="button"
+                        className="pw-clear-x"
+                        aria-label="Clear search"
+                        onClick={() => setZoneSearch('')}
                       >
-                        <option value="true">Yes</option>
-                        <option value="false">No</option>
-                      </select>
-                    </label>
-                    <Field
-                      name="radius"
-                      label="Travel radius in km (0.5–50)"
-                      type="number"
-                      min={0.5}
-                      value={volunteer.availability.maxTravelRadiusKm}
-                    />
-                    <Field
-                      name="wards"
-                      label="Preferred wards (comma separated)"
-                      required={false}
-                      value={volunteer.availability.preferredWardNumbers.join(', ')}
-                    />
-                  </ActionForm>
+                        <Icon name="close" size={13} />
+                      </button>
+                    )}
+                  </label>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => setZoneActionPanel('create')}
+                  >
+                    <Icon name="plus" size={14} /> New zone
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => setZoneActionPanel('assign')}
+                  >
+                    Assign volunteer
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => setZoneActionPanel('centre')}
+                  >
+                    Map centre
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => setZoneActionPanel('coverage')}
+                  >
+                    Volunteer coverage
+                  </button>
                 </div>
               </div>
-            )}
 
-            {/* OPERATIONAL ZONES TABLE */}
-            <div className="ops-card">
-              <div className="ops-card-header">
-                <h3 className="ops-card-title">
-                  <Icon name="overview" />
-                  <span>Operational Zones</span>
-                </h3>
-                <span className="ops-card-count">{zones.length} zones</span>
-              </div>
-
-              <p className="help-text" style={{ margin: '0 0 16px' }}>
-                Nearby shows only explicitly enabled areas to approved community members. Review area
-                names and ward coverage before publishing.
-              </p>
-
+              {/* Compact Operational Zones Table */}
               {!zones.length && !loading && !error ? (
-                <div className="empty-state">No zones defined yet.</div>
+                <div className="wz-empty-box">
+                  <strong>No operational zones configured yet</strong>
+                  <p>Group wards into operational zones so members and volunteers can discover nearby areas.</p>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => setZoneActionPanel('create')}
+                  >
+                    <Icon name="plus" size={14} /> Create first zone
+                  </button>
+                </div>
+              ) : filteredZones.length === 0 && !loading ? (
+                <div className="wz-empty-box">
+                  <strong>No zones match your filter</strong>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => {
+                      setZoneFilter('ALL');
+                      setZoneSearch('');
+                    }}
+                  >
+                    Reset filters
+                  </button>
+                </div>
               ) : (
-                <div className="table-container" style={{ margin: 0 }}>
-                  <table className="custom-table">
+                <div className="pw-table-wrap">
+                  <table className="pw-table">
                     <thead>
                       <tr>
-                        <th style={{ width: '28%' }}>Zone Name</th>
-                        <th style={{ width: '18%' }}>Code</th>
-                        <th style={{ width: '22%' }}>Wards</th>
-                        <th style={{ width: '14%' }}>Nearby View</th>
-                        <th style={{ width: '18%', textAlign: 'right' }}>Actions</th>
+                        <th>Zone</th>
+                        <th>Code</th>
+                        <th>Wards</th>
+                        <th>Status</th>
+                        <th>Nearby View</th>
+                        <th style={{ textAlign: 'right' }}>Actions</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {zones.map((zone) => (
-                        <tr key={zone.id}>
+                      {filteredZones.map((zone) => (
+                        <tr key={zone.id} className="pw-row">
                           <td>
-                            <strong style={{ color: 'var(--admin-ink, #0f172a)' }}>{zone.name}</strong>
+                            <strong>{zone.name}</strong>
                           </td>
                           <td>
-                            <span className="code-chip font-mono">{zone.code}</span>
+                            <code className="mp-receipt-id">{zone.code}</code>
                           </td>
                           <td>
-                            <div className="ward-badge-group">
-                              {zone.wardNumbers.map((w) => (
-                                <span key={w} className="ward-badge">
-                                  Ward {w}
-                                </span>
-                              ))}
+                            <div className="pw-roles-inline">
+                              {zone.wardNumbers.length > 0 ? (
+                                zone.wardNumbers.map((w) => (
+                                  <span key={w} className="pw-role-tag">
+                                    Ward {w}
+                                  </span>
+                                ))
+                              ) : (
+                                <span className="wz-cell-sub">No wards</span>
+                              )}
                             </div>
                           </td>
                           <td>
-                            <span
-                              className={`visibility-badge ${
-                                zone.nearbyVisible ? 'visibility-shown' : 'visibility-hidden'
-                              }`}
-                            >
-                              {zone.nearbyVisible ? '👁️ Shown' : '🔒 Hidden'}
+                            <span className={`sc-status-pill ${zone.isActive ? 'is-active' : 'is-inactive'}`}>
+                              <i aria-hidden="true" /> {zone.isActive ? 'Active' : 'Inactive'}
+                            </span>
+                          </td>
+                          <td>
+                            <span className={`sc-status-pill ${zone.nearbyVisible ? 'is-active' : 'is-paused'}`}>
+                              <i aria-hidden="true" /> {zone.nearbyVisible ? 'Shown' : 'Hidden'}
                             </span>
                           </td>
                           <td style={{ textAlign: 'right' }}>
-                            <div className="service-actions-row">
+                            <div className="wz-row-actions">
                               <button
                                 type="button"
-                                className="btn-service-action btn-action-edit"
+                                className="btn btn-secondary btn-sm"
+                                disabled={busy}
                                 onClick={() =>
                                   void run(async () =>
                                     setRecordDetails(
@@ -1364,22 +1419,8 @@ export function ServiceOperations({
                               </button>
                               <button
                                 type="button"
-                                className={`btn-service-action ${
-                                  zone.isActive ? 'btn-action-deactivate' : 'btn-action-activate'
-                                }`}
-                                onClick={() =>
-                                  void save(
-                                    `${base}/zones/${zone.id}`,
-                                    { isActive: !zone.isActive },
-                                    'PUT',
-                                  )
-                                }
-                              >
-                                {zone.isActive ? 'Deactivate' : 'Activate'}
-                              </button>
-                              <button
-                                type="button"
-                                className="btn-service-action btn-action-edit"
+                                className="btn btn-secondary btn-sm"
+                                disabled={busy}
                                 onClick={() =>
                                   void save(
                                     `/api/organizations/${organizationId}/community/nearby/areas/${zone.id}`,
@@ -1390,6 +1431,20 @@ export function ServiceOperations({
                               >
                                 {zone.nearbyVisible ? 'Hide' : 'Show'}
                               </button>
+                              <button
+                                type="button"
+                                className={`btn btn-sm ${zone.isActive ? 'btn-danger' : 'btn-primary'}`}
+                                disabled={busy}
+                                onClick={() =>
+                                  void save(
+                                    `${base}/zones/${zone.id}`,
+                                    { isActive: !zone.isActive },
+                                    'PUT',
+                                  )
+                                }
+                              >
+                                {zone.isActive ? 'Deactivate' : 'Activate'}
+                              </button>
                             </div>
                           </td>
                         </tr>
@@ -1398,102 +1453,330 @@ export function ServiceOperations({
                   </table>
                 </div>
               )}
-            </div>
 
-            {/* CREATE ZONE FORM */}
-            <div className="ops-card">
-              <ActionForm
-                title="Create New Operational Zone"
-                submit="+ Create Zone"
-                onSubmit={(data) =>
-                  save(`${base}/zones`, {
-                    code: str(data, 'code').toUpperCase(),
-                    name: str(data, 'name'),
-                    wardNumbers: list(data, 'wards'),
-                  })
-                }
-              >
-                <Field name="code" label="Zone Code (e.g. ZN_NORTH_01)" maxLength={50} />
-                <Field name="name" label="Zone Name" maxLength={100} />
-                <Field name="wards" label="Ward Numbers (comma-separated, e.g. 1, 2, 3)" />
-              </ActionForm>
-            </div>
+              {/* Centered Modal for Create / Assign / Map Centre / Volunteer Coverage */}
+              {zoneActionPanel !== 'none' && (
+                <div
+                  className="pw-modal-backdrop"
+                  role="presentation"
+                  onClick={(e) => {
+                    if (e.target === e.currentTarget) setZoneActionPanel('none');
+                  }}
+                >
+                  <div
+                    className="pw-modal mp-offer-modal"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="wz-modal-title"
+                  >
+                    <header className="pw-modal-head">
+                      <div className="pw-modal-head-left">
+                        <div className="pw-modal-avatar" aria-hidden="true">
+                          <Icon name={zoneActionPanel === 'coverage' ? 'memberships' : 'organizations'} size={18} />
+                        </div>
+                        <div className="pw-modal-title-block">
+                          <h2 id="wz-modal-title">
+                            {zoneActionPanel === 'create'
+                              ? 'Create Operational Zone'
+                              : zoneActionPanel === 'assign'
+                                ? 'Assign Volunteer to Zone'
+                                : zoneActionPanel === 'centre'
+                                  ? 'Set Area Map Centre'
+                                  : 'Volunteer Coverage & Availability'}
+                          </h2>
+                          <span className="pw-modal-sub">
+                            {zoneActionPanel === 'create'
+                              ? 'Group one or more ward numbers under a named operational zone.'
+                              : zoneActionPanel === 'assign'
+                                ? 'Link an approved volunteer to an active zone for local matching.'
+                                : zoneActionPanel === 'centre'
+                                  ? 'Set approximate map coordinates and radius for Nearby discovery.'
+                                  : 'Inspect or update a volunteer’s immediate availability, travel radius, and preferred wards.'}
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => setZoneActionPanel('none')}
+                      >
+                        Close
+                      </button>
+                    </header>
 
-            {/* SET AREA MAP CENTRE */}
-            <div className="ops-card">
-              <ActionForm
-                title="Set Approximate Area Map Centre"
-                submit="Save Area Centre"
-                onSubmit={(data) =>
-                  save(
-                    `${base}/zones/${str(data, 'zone')}`,
-                    {
-                      centerLat: number(data, 'latitude'),
-                      centerLng: number(data, 'longitude'),
-                      radiusKm: number(data, 'radius'),
-                    },
-                    'PUT',
-                  )
-                }
-              >
-                <Select name="zone" label="Select Area / Zone">
-                  {zones.map((zone) => (
-                    <option key={zone.id} value={zone.id}>
-                      {zone.name}
-                    </option>
-                  ))}
-                </Select>
-                <Field
-                  name="latitude"
-                  label="Area Centre Latitude (8–38)"
-                  type="number"
-                  min={8}
-                  step="any"
-                />
-                <Field
-                  name="longitude"
-                  label="Area Centre Longitude (68–98)"
-                  type="number"
-                  min={68}
-                  step="any"
-                />
-                <Field
-                  name="radius"
-                  label="Area Radius in km (0.5–50)"
-                  type="number"
-                  min={0.5}
-                  value={5}
-                />
-              </ActionForm>
-            </div>
+                    <div className="pw-modal-body">
+                      {zoneActionPanel === 'create' && (
+                        <ActionForm
+                          title=""
+                          submit="Create Zone"
+                          onSubmit={(data) =>
+                            save(`${base}/zones`, {
+                              code: str(data, 'code').toUpperCase(),
+                              name: str(data, 'name'),
+                              wardNumbers: list(data, 'wards'),
+                            }).then(() => setZoneActionPanel('none'))
+                          }
+                        >
+                          <Field name="code" label="Zone Code (e.g. ZN_NORTH_01)" maxLength={50} />
+                          <Field name="name" label="Zone Name" maxLength={100} />
+                          <Field name="wards" label="Ward Numbers (comma-separated, e.g. 1, 2, 3)" />
+                        </ActionForm>
+                      )}
 
-            {/* ASSIGN VOLUNTEER TO ZONE */}
-            <div className="ops-card">
-              <ActionForm
-                title="Assign Volunteer to Zone"
-                submit="Assign Volunteer"
-                onSubmit={(data) =>
-                  save(`${base}/zones/${str(data, 'zone')}/volunteers`, {
-                    membershipId: str(data, 'membershipId'),
-                  })
-                }
-              >
-                <Select name="zone" label="Select Zone">
-                  {zones
-                    .filter((z) => z.isActive)
-                    .map((z) => (
-                      <option key={z.id} value={z.id}>
-                        {z.name}
-                      </option>
-                    ))}
-                </Select>
-                <Select name="membershipId" label="Volunteer Member">
-                  {memberOptions}
-                </Select>
-              </ActionForm>
-            </div>
+                      {zoneActionPanel === 'assign' && (
+                        <ActionForm
+                          title=""
+                          submit="Assign Volunteer"
+                          onSubmit={(data) =>
+                            save(`${base}/zones/${str(data, 'zone')}/volunteers`, {
+                              membershipId: str(data, 'membershipId'),
+                            }).then(() => setZoneActionPanel('none'))
+                          }
+                        >
+                          <Select name="zone" label="Select Zone">
+                            {zones
+                              .filter((z) => z.isActive)
+                              .map((z) => (
+                                <option key={z.id} value={z.id}>
+                                  {z.name}
+                                </option>
+                              ))}
+                          </Select>
+                          <Select name="membershipId" label="Volunteer Member">
+                            {memberOptions}
+                          </Select>
+                        </ActionForm>
+                      )}
 
-            {/* PENDING SKILL VERIFICATION REQUESTS */}
+                      {zoneActionPanel === 'centre' && (
+                        <ActionForm
+                          title=""
+                          submit="Save Area Centre"
+                          onSubmit={(data) =>
+                            save(
+                              `${base}/zones/${str(data, 'zone')}`,
+                              {
+                                centerLat: number(data, 'latitude'),
+                                centerLng: number(data, 'longitude'),
+                                radiusKm: number(data, 'radius'),
+                              },
+                              'PUT',
+                            ).then(() => setZoneActionPanel('none'))
+                          }
+                        >
+                          <Select name="zone" label="Select Area / Zone">
+                            {zones.map((zone) => (
+                              <option key={zone.id} value={zone.id}>
+                                {zone.name}
+                              </option>
+                            ))}
+                          </Select>
+                          <Field
+                            name="latitude"
+                            label="Area Centre Latitude (8–38)"
+                            type="number"
+                            min={8}
+                            step="any"
+                          />
+                          <Field
+                            name="longitude"
+                            label="Area Centre Longitude (68–98)"
+                            type="number"
+                            min={68}
+                            step="any"
+                          />
+                          <Field
+                            name="radius"
+                            label="Area Radius in km (0.5–50)"
+                            type="number"
+                            min={0.5}
+                            value={5}
+                          />
+                        </ActionForm>
+                      )}
+
+                      {zoneActionPanel === 'coverage' && (
+                        <div className="tc-stack">
+                          <ActionForm
+                            title=""
+                            submit="Load Coverage"
+                            onSubmit={(data) =>
+                              run(async () => {
+                                setVolunteer(null);
+                                const id = str(data, 'membershipId');
+                                const [availability, skills, assignedZones] = await Promise.all([
+                                  api<{
+                                    isAvailableImmediate: boolean;
+                                    maxTravelRadiusKm: number;
+                                    preferredWardNumbers: string[];
+                                  }>(`${base}/volunteers/${id}/availability`),
+                                  api<{ id: string; skillCode: string; status: string }[]>(
+                                    `${base}/volunteers/${id}/skills`,
+                                  ),
+                                  api<{ id: string; zoneId: string; zone?: { name: string } }[]>(
+                                    `${base}/volunteers/${id}/zones`,
+                                  ),
+                                ]);
+                                setVolunteer({ id, availability, skills, zones: assignedZones });
+                              })
+                            }
+                          >
+                            <Select name="membershipId" label="Select Volunteer Member">
+                              {memberOptions}
+                            </Select>
+                          </ActionForm>
+
+                          {volunteer && (
+                            <div className="mp-card" style={{ marginTop: 8 }}>
+                              <header className="mp-card-head">
+                                <div className="mp-card-title-row">
+                                  <h2>Volunteer Profile</h2>
+                                </div>
+                                <span
+                                  className={`sc-status-pill ${
+                                    volunteer.availability.isAvailableImmediate ? 'is-active' : 'is-paused'
+                                  }`}
+                                >
+                                  <i aria-hidden="true" />
+                                  {volunteer.availability.isAvailableImmediate
+                                    ? 'Immediate Dispatch'
+                                    : 'Scheduled Only'}
+                                </span>
+                              </header>
+                              <div className="mp-card-body">
+                                <div className="profile-grid">
+                                  <div className="profile-item">
+                                    <span className="profile-item-label">Travel Radius</span>
+                                    <span className="profile-item-val">
+                                      {volunteer.availability.maxTravelRadiusKm} km
+                                    </span>
+                                  </div>
+                                  <div className="profile-item">
+                                    <span className="profile-item-label">Preferred Wards</span>
+                                    <span className="profile-item-val">
+                                      {volunteer.availability.preferredWardNumbers.length > 0
+                                        ? volunteer.availability.preferredWardNumbers.join(', ')
+                                        : 'Any ward'}
+                                    </span>
+                                  </div>
+                                  <div className="profile-item">
+                                    <span className="profile-item-label">Verified Skills</span>
+                                    <span className="profile-item-val">
+                                      {volunteer.skills.length > 0
+                                        ? volunteer.skills.map((s) => s.skillCode).join(', ')
+                                        : 'None'}
+                                    </span>
+                                  </div>
+                                  <div className="profile-item">
+                                    <span className="profile-item-label">Assigned Zones</span>
+                                    <span className="profile-item-val">
+                                      {volunteer.zones.length > 0
+                                        ? volunteer.zones.map((z) => z.zone?.name ?? z.zoneId).join(', ')
+                                        : 'None'}
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid var(--admin-line)' }}>
+                                  <ActionForm
+                                    key={volunteer.id}
+                                    title="Update Volunteer Availability"
+                                    submit="Save Availability"
+                                    onSubmit={(data) =>
+                                      save(
+                                        `${base}/volunteers/${volunteer.id}/availability`,
+                                        {
+                                          isAvailableImmediate: str(data, 'available') === 'true',
+                                          maxTravelRadiusKm: number(data, 'radius'),
+                                          preferredWardNumbers: list(data, 'wards'),
+                                        },
+                                        'PUT',
+                                      )
+                                    }
+                                  >
+                                    <label className="ops-field">
+                                      Available immediately
+                                      <select
+                                        name="available"
+                                        className="form-input"
+                                        defaultValue={String(volunteer.availability.isAvailableImmediate)}
+                                      >
+                                        <option value="true">Yes</option>
+                                        <option value="false">No</option>
+                                      </select>
+                                    </label>
+                                    <Field
+                                      name="radius"
+                                      label="Travel radius in km (0.5–50)"
+                                      type="number"
+                                      min={0.5}
+                                      value={volunteer.availability.maxTravelRadiusKm}
+                                    />
+                                    <Field
+                                      name="wards"
+                                      label="Preferred wards (comma separated)"
+                                      required={false}
+                                      value={volunteer.availability.preferredWardNumbers.join(', ')}
+                                    />
+                                  </ActionForm>
+                                </div>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* PENDING SKILL VERIFICATION REQUESTS (legacy full mode only) */}
+              {!isFocusedMode && (
+                <>
+                  <PendingSkillVerificationsCard
+                    base={base}
+                    revision={revision + dashboardRevision}
+                    busy={busy}
+                    onDecide={(membershipId, skillCode, status) =>
+                      save(`${base}/volunteers/skills/verify`, {
+                        membershipId,
+                        skillCode,
+                        status,
+                      })
+                    }
+                  />
+
+                  <div className="ops-card">
+                    <ActionForm
+                      title="Verify Volunteer Skill"
+                      submit="Save Skill Review"
+                      onSubmit={(data) =>
+                        save(`${base}/volunteers/skills/verify`, {
+                          membershipId: str(data, 'membershipId'),
+                          skillCode: str(data, 'skillCode'),
+                          status: str(data, 'status'),
+                          verificationNotes: str(data, 'notes'),
+                        })
+                      }
+                    >
+                      <Select name="membershipId" label="Volunteer Member">
+                        {memberOptions}
+                      </Select>
+                      <Field name="skillCode" label="Skill Code (e.g. FIRST_AID)" />
+                      <Select name="status" label="Decision">
+                        <option>VERIFIED</option>
+                        <option>REJECTED</option>
+                      </Select>
+                      <Field name="notes" label="Verification Notes" required={false} />
+                    </ActionForm>
+                  </div>
+                </>
+              )}
+            </div>
+          );
+        })()}
+        {organizationId && section === 'skills' && (
+          <div className="pw-skills-split">
             <PendingSkillVerificationsCard
               base={base}
               revision={revision + dashboardRevision}
@@ -1507,10 +1790,10 @@ export function ServiceOperations({
               }
             />
 
-            {/* VERIFY VOLUNTEER SKILL */}
             <div className="ops-card">
               <ActionForm
-                title="Verify Volunteer Skill"
+                title="Verify or Update Skill Manually"
+                icon="check"
                 submit="Save Skill Review"
                 onSubmit={(data) =>
                   save(`${base}/volunteers/skills/verify`, {
@@ -1532,7 +1815,7 @@ export function ServiceOperations({
                 <Field name="notes" label="Verification Notes" required={false} />
               </ActionForm>
             </div>
-          </>
+          </div>
         )}
       </fieldset>
     </section>
@@ -1609,8 +1892,8 @@ function PendingSkillVerificationsCard({
                 gap: 12,
                 padding: '10px 12px',
                 borderRadius: 12,
-                border: '1px solid #e2e8f0',
-                background: '#f8fafc',
+                border: '1px solid var(--admin-line, #e2e8f0)',
+                background: 'var(--admin-subtle, #f8fafc)',
                 flexWrap: 'wrap',
               }}
             >
@@ -1623,7 +1906,7 @@ function PendingSkillVerificationsCard({
                 )}
                 <div style={{ marginTop: 4, fontSize: 13 }}>
                   <span className="sc-code-tag">{item.skillLabel}</span>{' '}
-                  <code style={{ fontSize: 11, color: '#64748b' }}>{item.skillCode}</code>
+                  <code style={{ fontSize: 11, color: 'var(--admin-copy, #64748b)' }}>{item.skillCode}</code>
                 </div>
                 {item.note && (
                   <p className="help-text" style={{ margin: '4px 0 0' }}>

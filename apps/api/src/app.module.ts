@@ -84,7 +84,11 @@ import { CommunityModule } from './community/community.module';
         // CRITICAL: Never true — all schema changes go through migrations
         // (NFR-17: versioned migrations with rollback plans)
         synchronize: false,
-        logging: config.get('NODE_ENV') !== 'production',
+        logging: config.get('DB_LOGGING') === 'true' ? true : ['error', 'warn'],
+        extra: {
+          max: Number(config.get('DB_POOL_MAX') ?? 20),
+          idleTimeoutMillis: 30_000,
+        },
         ssl: config.get('DATABASE_SSL') === 'true' ? { rejectUnauthorized: true } : false,
       }),
     }),

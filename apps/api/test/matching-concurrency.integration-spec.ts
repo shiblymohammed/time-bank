@@ -1,3 +1,6 @@
+import { VolunteerSkillWorkflowAndPreferredVolunteer1729118400051 } from '../src/database/migrations/1729118400051-VolunteerSkillWorkflowAndPreferredVolunteer';
+import { MerchantShopPhotos1729118400049 } from '../src/database/migrations/1729118400049-MerchantShopPhotos';
+import { CommunityEventCredits1729118400042 } from '../src/database/migrations/1729118400042-CommunityEventCredits';
 import { LoyaltyService } from '../src/loyalty/loyalty.service';
 import { MerchantsService } from '../src/merchants/merchants.service';
 import { LoyaltyAndMerchants1729118400023 } from '../src/database/migrations/1729118400023-LoyaltyAndMerchants';
@@ -137,6 +140,7 @@ import { SponsorReports1729118400022 } from '../src/database/migrations/17291184
 import { staffFigures, summaryFigures } from '../src/reports/report-figures';
 import { monthPeriod } from '../src/reports/report-period';
 import { ReportsService } from '../src/reports/reports.service';
+import { ManualPhoneRecoveryVerification1729118400052 } from '../src/database/migrations/1729118400052-ManualPhoneRecoveryVerification';
 import { PhoneRecovery1729118400025 } from '../src/database/migrations/1729118400025-PhoneRecovery';
 import { PeopleService } from '../src/identity/people.service';
 import { PhoneRecoveryService } from '../src/phone-recovery/phone-recovery.service';
@@ -199,8 +203,12 @@ describe('Volunteer booking concurrency against PostgreSQL', () => {
       CommunityPostEvents1729118400039,
       InstantHelpVoiceNotes1729118400040,
       VolunteerCreditRequests1729118400041,
+      CommunityEventCredits1729118400042,
       ServiceRequestPhotos1729118400046,
       ShopRewardClaims1729118400048,
+      MerchantShopPhotos1729118400049,
+      VolunteerSkillWorkflowAndPreferredVolunteer1729118400051,
+      ManualPhoneRecoveryVerification1729118400052,
     ],
     synchronize: false,
     extra: {
@@ -2781,6 +2789,16 @@ describe('Volunteer booking concurrency against PostgreSQL', () => {
       );
     });
 
+    it('uses the verified local route for a gift without an organization in the body', async () => {
+      const dto = gift(1, { recipientMembershipNumber: 'KTB-OTHER', confirmedMembershipId: otherMember });
+      await expect(donations.donate(orgA, volunteer, { ...dto, confirmedMembershipId: memberA }, undefined, true)).rejects.toThrow();
+      await expect(donations.donate(orgA, volunteer, dto, undefined, true)).resolves.toMatchObject({
+        balanceCredits: 2,
+        recipient: { type: 'MEMBER', membershipNumber: 'KTB-OTHER' },
+      });
+      expect(await balance(otherVolunteer)).toBe(1);
+    });
+
     it('moves credits to a verified member in two balanced ledger rows, once per key', async () => {
       const dto = toMember(1.25, { note: 'For the ward' });
       const sent = await donations.donate(orgA, volunteer, dto);
@@ -4277,6 +4295,35 @@ describe('Volunteer booking concurrency against PostgreSQL', () => {
       spy.mockRestore();
       await merchants.consume(orgA, merchant, { token: issued.code });
       expect(await wallet()).toMatchObject({ balance: 70 });
+    });
+
+    it('hides a revoked shop and preserves claims even if its owner is also a Super Admin', async () => {
+      await paid();
+      const offer = await openOffer();
+      const issued = await merchants.issue(orgA, volunteer, {
+        offerId: offer.id, clientOperationId: randomUUID(),
+      });
+      const [grantRow] = await db.query(
+        "SELECT g.id, g.membership_id FROM membership_role_grants g JOIN organization_memberships m ON m.id=g.membership_id WHERE m.user_id=$1 AND g.role='MERCHANT'",
+        [merchant],
+      );
+      await db.query(
+        "INSERT INTO membership_role_grants(membership_id,role,granted_by) VALUES($1,'SUPER_ADMIN',$2)",
+        [grantRow.membership_id, root],
+      );
+      const memberships = new MembershipsService(
+        db.getRepository(Organization), db.getRepository(User),
+        db.getRepository(OrganizationMembership), db.getRepository(MembershipRoleGrant),
+        db.getRepository(MembershipApproval), db.getRepository(MembershipDocument),
+        audit, authorization, new RoleHierarchyService(),
+      );
+      await memberships.revokeRole(orgA, grantRow.membership_id, grantRow.id, { reason: 'Test revocation' }, root);
+      await expect(merchants.mine(orgA, merchant)).rejects.toThrow(ForbiddenException);
+      await expect(merchants.consume(orgA, merchant, { token: issued.code })).rejects.toThrow(ForbiddenException);
+      expect(await merchants.offers(orgA, volunteer)).toEqual([]);
+      expect((await merchants.status(orgA, volunteer, issued.id)).status).toBe('PENDING');
+      expect((await db.query('SELECT title FROM merchant_offers WHERE id=$1', [offer.id]))[0].title)
+        .toBe('Merchant-funded discount');
     });
 
     it('rechecks offer withdrawal and merchant authority at consumption time', async () => {
@@ -6091,6 +6138,20 @@ describe('Volunteer booking concurrency against PostgreSQL', () => {
       await db.query('INSERT INTO universal_time_wallets(user_id,balance_credits) VALUES($1,5)', [
         otherVolunteer,
       ]);
+    });
+
+    it('accepts an in-person identity check without storing document digits', async () => {
+      const made = await recoveries.open(orgA, asCoordinator(), {
+        member: subjectPhone,
+        newPhone,
+        verifiedInPerson: true,
+        reason: 'Identity checked in person',
+      });
+      expect(made).toMatchObject({ documentResult: 'MANUALLY_VERIFIED', needsSuperAdmin: true });
+      await confirmFromNewPhone(made.id);
+      await expect(recoveries.approve(orgA, made.id, asAdmin(), notes)).rejects.toThrow(ForbiddenException);
+      await recoveries.approve(orgA, made.id, asSuperAdmin(), notes);
+      expect(await userRow(otherVolunteer)).toMatchObject({ phone: newPhone, status: 'ACTIVE' });
     });
 
     it('moves the number and keeps the same account, wallet and membership', async () => {
