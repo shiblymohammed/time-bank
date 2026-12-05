@@ -3,20 +3,22 @@ import {
   IsISO8601,
   IsOptional,
   IsString,
-  IsUUID,
   Matches,
   Max,
   MaxLength,
   Min,
   MinLength,
 } from 'class-validator';
+
+const PG_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export class MerchantApplicationDto {
   @IsString() @Matches(/\S/) @MinLength(2) @MaxLength(150) name!: string;
   @IsString() @Matches(/\S/) @MinLength(5) @MaxLength(500) address!: string;
   @Matches(/^\+[1-9]\d{7,14}$/) phone!: string;
 }
 export class MerchantOnboardingDto extends MerchantApplicationDto {
-  @IsUUID() membershipId!: string;
+  @IsString() @Matches(PG_UUID, { message: '$property must be a UUID' }) membershipId!: string;
 }
 export class MerchantOfferDto {
   @IsString() @Matches(/\S/) @MinLength(2) @MaxLength(150) title!: string;
@@ -26,24 +28,27 @@ export class MerchantOfferDto {
   @IsISO8601({ strict: true }) startsAt!: string;
   @IsISO8601({ strict: true }) endsAt!: string;
   @IsInt() @Min(1) @Max(1000000) redemptionLimit!: number;
-  @IsOptional() @IsUUID() previousOfferId?: string;
-  @IsUUID() clientOperationId!: string;
+  @IsOptional()
+  @IsString()
+  @Matches(PG_UUID, { message: '$property must be a UUID' })
+  previousOfferId?: string;
+  @IsString() @Matches(PG_UUID, { message: '$property must be a UUID' }) clientOperationId!: string;
 }
 export class LoyaltyCampaignDto {
   @IsString() @Matches(/\S/) @MinLength(2) @MaxLength(120) title!: string;
   @IsInt() @Min(1) @Max(1000000) bonusPerHour!: number;
   @IsISO8601({ strict: true }) startsAt!: string;
   @IsISO8601({ strict: true }) endsAt!: string;
-  @IsUUID() clientOperationId!: string;
+  @IsString() @Matches(PG_UUID, { message: '$property must be a UUID' }) clientOperationId!: string;
 }
 export class IssueRedemptionDto {
-  @IsUUID() offerId!: string;
-  @IsUUID() clientOperationId!: string;
+  @IsString() @Matches(PG_UUID, { message: '$property must be a UUID' }) offerId!: string;
+  @IsString() @Matches(PG_UUID, { message: '$property must be a UUID' }) clientOperationId!: string;
 }
 export class ConsumeRedemptionDto {
   @IsString() @Matches(/\S/) @MinLength(12) @MaxLength(100) token!: string;
 }
 
 export class ShopClaimDto extends IssueRedemptionDto {
-  @IsUUID() visitId!: string;
+  @IsString() @Matches(PG_UUID, { message: '$property must be a UUID' }) visitId!: string;
 }

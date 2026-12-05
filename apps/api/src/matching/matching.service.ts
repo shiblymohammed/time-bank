@@ -830,8 +830,6 @@ export class MatchingService {
             ...(needsAddress(assignment.status)
               ? {
                   beneficiaryNotes: assignment.serviceRequest.beneficiaryNotes ?? null,
-                  hasVoiceNote: voiceByRequest.has(assignment.serviceRequestId),
-                  voiceNoteDurationSeconds: voiceByRequest.get(assignment.serviceRequestId) ?? 0,
                   locationLandmark: assignment.serviceRequest.locationLandmark ?? null,
                   preparationNotes:
                     assignment.serviceRequest.serviceCatalog?.localInstructionsEn ?? null,
@@ -858,6 +856,8 @@ export class MatchingService {
                 }
               : null,
             locationWardNumber: assignment.serviceRequest.locationWardNumber,
+            hasVoiceNote: voiceByRequest.has(assignment.serviceRequest.id),
+            voiceNoteDurationSeconds: voiceByRequest.get(assignment.serviceRequest.id) ?? 0,
           }
         : null,
     }));

@@ -102,7 +102,7 @@ export class InstantHelpController {
   ) {
     return new StreamableFile(await this.service.voice(org, user, id), {
       type: 'audio/wav',
-      disposition: 'attachment; filename="instant-help.wav"',
+      disposition: 'inline; filename="instant-help.wav"',
     });
   }
   @Header('Cache-Control', 'private, no-store') @Get(':sessionId') detail(

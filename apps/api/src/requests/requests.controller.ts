@@ -202,14 +202,13 @@ export class RequestsController {
     @Req() req: Request,
   ) {
     const membershipContext = (req as any).organizationMembership;
-    const request = await this.requestsService.getRequestById(
+    return this.requestsService.getRequestById(
       organizationId,
       requestId,
       userId,
       membershipContext,
       req.ip ?? req.socket.remoteAddress,
     );
-    return { ...request, ...await this.requestsService.requestVoiceMetadata(requestId) };
   }
 
   @Post(':requestId/cancel')

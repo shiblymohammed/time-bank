@@ -9,7 +9,6 @@ import {
   IsNumber,
   IsOptional,
   IsString,
-  IsUUID,
   Length,
   Matches,
   Max,
@@ -17,6 +16,8 @@ import {
   Min,
 } from 'class-validator';
 import { CreationChannel, UrgencyType } from '@ktb/shared-types';
+
+const PG_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export class CreateServiceRequestDto {
   @ApiPropertyOptional({
@@ -33,14 +34,16 @@ export class CreateServiceRequestDto {
   acceptedCreditLimit?: number;
 
   @ApiProperty({ description: 'OrganizationServiceCatalog UUID' })
-  @IsUUID()
+  @IsString()
+  @Matches(PG_UUID, { message: '$property must be a UUID' })
   @IsNotEmpty()
   serviceCatalogId!: string;
 
   @ApiPropertyOptional({
     description: 'Optional verified volunteer membership UUID to prioritize first in matching',
   })
-  @IsUUID()
+  @IsString()
+  @Matches(PG_UUID, { message: '$property must be a UUID' })
   @IsOptional()
   preferredVolunteerMembershipId?: string;
 
@@ -56,14 +59,16 @@ export class CreateServiceRequestDto {
     description:
       'Beneficiary organization membership UUID (mandatory if created by Caregiver or Coordinator)',
   })
-  @IsUUID()
+  @IsString()
+  @Matches(PG_UUID, { message: '$property must be a UUID' })
   @IsOptional()
   beneficiaryMembershipId?: string;
 
   @ApiPropertyOptional({
     description: 'CaregiverAuthorization UUID (mandatory if creationChannel is CAREGIVER_PROXY)',
   })
-  @IsUUID()
+  @IsString()
+  @Matches(PG_UUID, { message: '$property must be a UUID' })
   @IsOptional()
   caregiverAuthorizationId?: string;
 
