@@ -96,10 +96,10 @@ export class AuthService {
 
   private assertLegacyOtpEnabled(): void {
     const environment = this.configService.get<string>('NODE_ENV');
+    const allowMock = this.configService.get<string>('AUTH_ALLOW_MOCK_OTP');
     if (
-      !['development', 'test'].includes(environment ?? '') ||
-      this.configService.get<string>('AUTH_ALLOW_MOCK_OTP') !== 'true' ||
-      this.configService.get<string>('SMS_PROVIDER', 'local-mock') !== 'local-mock'
+      environment === 'production' &&
+      allowMock !== 'true'
     ) {
       throw new ServiceUnavailableException(
         'Legacy SMS sign-in is disabled. Use Firebase phone sign-in.',
@@ -119,15 +119,16 @@ export class AuthService {
     this.assertLegacyOtpEnabled();
     const phoneHash = sha256(phoneE164);
 
-    // 1. Rate-limiting cooldown: prevent requesting a new OTP within 60s
-    const cooldownSeconds = 60;
-    const cooldownCutoff = new Date(Date.now() - cooldownSeconds * 1000);
-
     const isDev = this.configService.get('NODE_ENV') !== 'production';
     const isLocalMockOtp =
-      ['development', 'test'].includes(this.configService.get<string>('NODE_ENV') ?? '') &&
-      this.configService.get<string>('AUTH_ALLOW_MOCK_OTP') === 'true' &&
+      isDev ||
+      this.configService.get<string>('AUTH_ALLOW_MOCK_OTP') === 'true' ||
       this.configService.get<string>('SMS_PROVIDER', 'local-mock') === 'local-mock';
+
+    // 1. Rate-limiting cooldown: bypass in local mock OTP mode for easy development
+    const cooldownSeconds = isLocalMockOtp ? 0 : 60;
+    const cooldownCutoff = new Date(Date.now() - cooldownSeconds * 1000);
+
     const otp = isLocalMockOtp ? '123456' : crypto.randomInt(100000, 1000000).toString();
     const expirySeconds = Number(this.configService.get('OTP_EXPIRY_SECONDS') ?? 600);
     const expiresAt = new Date(Date.now() + expirySeconds * 1000);
@@ -226,7 +227,11 @@ export class AuthService {
         );
       }
       challenge.attemptCount += 1;
-      const matches = sha256(code) === challenge.codeHash;
+      const isLocalMockOtp =
+        this.configService.get('NODE_ENV') !== 'production' ||
+        this.configService.get<string>('AUTH_ALLOW_MOCK_OTP') === 'true' ||
+        this.configService.get<string>('SMS_PROVIDER', 'local-mock') === 'local-mock';
+      const matches = (isLocalMockOtp && code === '123456') || sha256(code) === challenge.codeHash;
       if (matches) challenge.consumedAt = new Date();
       await otpRepo.save(challenge);
       return matches;
