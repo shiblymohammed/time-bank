@@ -14,8 +14,7 @@ const queueDetails = {
     hint: 'Check on the member or volunteer and log follow-up',
     summaryDesc: 'Urgent SOS or check-in alerts raised during visits.',
     action: 'Open safety alerts',
-    barClass: 'is-rose',
-    tone: 'rose',
+    tone: 'danger',
   },
   dispatch: {
     icon: 'requests',
@@ -24,8 +23,7 @@ const queueDetails = {
     hint: 'Match and assign an available volunteer to this request',
     summaryDesc: 'Approved help requests waiting for a volunteer match.',
     action: 'Open requests',
-    barClass: 'is-indigo',
-    tone: 'blue',
+    tone: 'primary',
   },
   visits: {
     icon: 'calendar',
@@ -34,8 +32,7 @@ const queueDetails = {
     hint: 'Review scheduled visit status or coordinator check-in',
     summaryDesc: 'Scheduled assistance sessions needing staff review.',
     action: 'Open requests',
-    barClass: 'is-purple',
-    tone: 'violet',
+    tone: 'primary',
   },
   instant: {
     icon: 'lightning',
@@ -44,8 +41,7 @@ const queueDetails = {
     hint: 'Verify completed Instant Help before releasing credits',
     summaryDesc: 'On-the-spot help logs waiting for verification.',
     action: 'Open Instant Help',
-    barClass: 'is-amber',
-    tone: 'amber',
+    tone: 'accent',
   },
   members: {
     icon: 'memberships',
@@ -54,8 +50,7 @@ const queueDetails = {
     hint: 'Verify identity, ward NOC, and approve membership',
     summaryDesc: 'New community members waiting for onboarding approval.',
     action: 'Open memberships',
-    barClass: 'is-teal',
-    tone: 'emerald',
+    tone: 'primary',
   },
 } satisfies Record<
   string,
@@ -66,8 +61,7 @@ const queueDetails = {
     hint: string;
     summaryDesc: string;
     action: string;
-    barClass: string;
-    tone: string;
+    tone: 'danger' | 'primary' | 'accent';
   }
 >;
 
@@ -232,19 +226,23 @@ export function NeedsAttention({
             const status = error instanceof ApiError ? error.status : undefined;
             return {
               ...group,
-              error: group.id === 'dispatch' && status === 400
-                ? 'The running API could not load the dispatch queue. Check that the API is up to date.'
-                : 'Could not load this queue. Use Refresh to retry.',
+              error:
+                group.id === 'dispatch' && status === 400
+                  ? 'The running API could not load the dispatch queue. Check that the API is up to date.'
+                  : 'Could not load this queue. Use Refresh to retry.',
               keepPrevious: status !== 401 && status !== 403,
             };
           }
         }),
       );
       if (!controller.signal.aborted) {
-        setGroups((previous) => result.map((group) => {
-          const cached = group.keepPrevious && previous?.find((item) => item.id === group.id)?.queue;
-          return cached ? { ...group, queue: cached } : group;
-        }));
+        setGroups((previous) =>
+          result.map((group) => {
+            const cached =
+              group.keepPrevious && previous?.find((item) => item.id === group.id)?.queue;
+            return cached ? { ...group, queue: cached } : group;
+          }),
+        );
         setLoading(false);
       }
       inFlight = false;
@@ -269,7 +267,8 @@ export function NeedsAttention({
   const serviceTasksTotal = dispatchCount + visitsCount + instantCount;
 
   const totalQueues = groups?.length ?? 5;
-  const clearedQueues = groups?.filter((item) => !item.error && (item.queue?.total ?? 0) === 0).length ?? 0;
+  const clearedQueues =
+    groups?.filter((item) => !item.error && (item.queue?.total ?? 0) === 0).length ?? 0;
   const clearPct = groups ? Math.round((clearedQueues / Math.max(1, totalQueues)) * 100) : 100;
 
   const allItems = (groups ?? []).flatMap((group) =>
@@ -308,389 +307,387 @@ export function NeedsAttention({
     return clean.slice(0, 2).toUpperCase();
   };
 
-  const ringRadius = 42;
+  const ringRadius = 40;
   const ringCircumference = 2 * Math.PI * ringRadius;
   const ringOffset = ringCircumference * (1 - clearPct / 100);
-
   const queueErrors = (groups ?? []).filter((g) => Boolean(g.error));
 
+  const badgeToneClass = (tone: 'danger' | 'primary' | 'accent') => {
+    if (tone === 'danger') return 'bg-tb-danger-soft text-tb-danger';
+    if (tone === 'accent') return 'bg-tb-accent-soft text-tb-accent';
+    return 'bg-tb-primary-soft text-tb-primary-ink';
+  };
+
   return (
-    <section className="na-dashboard" aria-labelledby="staff-queue-title">
-      <h2 id="staff-queue-title" className="sr-only">Work queues needing attention</h2>
+    <section aria-labelledby="staff-queue-title" className="space-y-5 p-1">
+      <h2 id="staff-queue-title" className="sr-only">
+        Work queues needing attention
+      </h2>
+
+      {queueErrors.length > 0 && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-tb-danger/25 bg-tb-danger-soft px-4 py-3 text-xs text-tb-danger"
+        >
+          <div className="flex items-center gap-2">
+            <Icon name="complaints" size={16} />
+            <span>
+              {queueErrors.length === 1
+                ? `${queueErrors[0]!.title}: ${queueErrors[0]!.error}`
+                : `${queueErrors.length} work queues could not be refreshed.`}
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => setRefresh((n) => n + 1)}
+            className="cursor-pointer appearance-none rounded-full border-0 bg-tb-surface px-3 py-1 text-[11.5px] font-semibold text-tb-ink"
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       {!groups ? (
-        <div className="na-loading-card">
-          <Icon name="refresh" size={18} />
-          <span>Checking all 5 work queues for items needing your attention…</span>
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
+          {[0, 1, 2].map((idx) => (
+            <div
+              key={idx}
+              className="h-44 animate-pulse rounded-[20px] border border-tb-border bg-tb-surface-muted/60"
+            />
+          ))}
         </div>
       ) : (
         <>
-          {/* Row 1: 3 Signature Hero Cards (matching Overview geometry) */}
-          <div className="na-hero-row">
-            <button
-              type="button"
-              className={`na-hero-card na-hero-primary${safetyCount > 0 ? ' is-safety' : totalWaiting > 0 ? ' is-urgent' : ''}`}
-              onClick={handlePrimaryAction}
-            >
-              <span className="na-hero-orbits" aria-hidden="true" />
-              <div className="na-hero-top">
-                <span className="na-live-pill">
-                  <i aria-hidden="true" />
+          {/* Row 1: 3 Bordered White Cards */}
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
+            {/* Card 1: Priority Action Summary */}
+            <section className="flex flex-col justify-between rounded-[20px] border border-tb-border bg-tb-surface p-5">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-[16px] font-semibold text-tb-ink">Priority Queue</h3>
+                  <p className="mt-0.5 text-[12px] text-tb-ink-muted">
+                    Live items waiting for staff review
+                  </p>
+                </div>
+                <span
+                  className={[
+                    'inline-flex shrink-0 items-center rounded-full px-3 py-1 text-[11px] font-semibold',
+                    safetyCount > 0
+                      ? 'bg-tb-danger-soft text-tb-danger'
+                      : totalWaiting > 0
+                        ? 'bg-tb-primary-soft text-tb-primary-ink'
+                        : 'bg-tb-surface-muted text-tb-ink-muted',
+                  ].join(' ')}
+                >
                   {safetyCount > 0
-                    ? 'Urgent safety alert'
+                    ? `${safetyCount} Safety`
                     : totalWaiting > 0
-                      ? 'Action needed'
-                      : 'All caught up'}
-                </span>
-                <span className="na-launch-circle" aria-hidden="true">
-                  <Icon name="arrowRight" size={14} />
+                      ? 'Active'
+                      : 'All Clear'}
                 </span>
               </div>
 
-              <div className="na-primary-center">
-                <strong className="na-hero-value">{totalWaiting.toLocaleString('en-IN')}</strong>
-                <span className="na-primary-titles">
-                  <strong>{totalWaiting === 1 ? 'Item waiting' : 'Items waiting'}</strong>
-                  <small>
-                    {firstUrgentGroup
-                      ? `Top priority: ${firstUrgentGroup.title.toLowerCase()}`
-                      : 'Every work queue is clear right now'}
-                  </small>
+              <div className="my-4">
+                <strong
+                  className={[
+                    'text-[32px] leading-none font-bold tracking-tight',
+                    safetyCount > 0 ? 'text-tb-danger' : 'text-tb-primary-ink',
+                  ].join(' ')}
+                >
+                  {totalWaiting.toLocaleString('en-IN')}
+                </strong>
+                <p className="mt-1.5 text-[12px] text-tb-ink-muted">
+                  {totalWaiting > 0
+                    ? safetyCount > 0
+                      ? 'Safety alerts require immediate coordinator attention.'
+                      : `${serviceTasksTotal} service tasks and ${membersCount} membership reviews open.`
+                    : 'All municipal queues are clear right now.'}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={handlePrimaryAction}
+                className={[
+                  'inline-flex w-full cursor-pointer appearance-none items-center justify-center gap-2 rounded-full border-0 px-4 py-2.5 text-[12.5px] font-medium text-white transition-colors',
+                  safetyCount > 0
+                    ? 'bg-tb-danger hover:opacity-90'
+                    : 'bg-tb-primary hover:bg-tb-primary-hover',
+                ].join(' ')}
+              >
+                <span>
+                  {firstItem
+                    ? `Open next ${firstItem.meta.shortLabel.toLowerCase()}`
+                    : 'Open requests workspace'}
                 </span>
-              </div>
+                <Icon name="arrowRight" size={14} />
+              </button>
+            </section>
 
-              <div className="na-hero-dock">
-                {allItems.length > 0 ? (
-                  <span className="na-dock-left">
-                    <span className="na-avatar-stack" aria-hidden="true">
-                      {allItems.slice(0, 3).map((item, idx) => (
-                        <span key={item.key} className="na-stack-circle" data-tone={idx}>
-                          {initialsFrom(item.label)}
-                        </span>
-                      ))}
-                      {totalWaiting > 3 && (
-                        <span className="na-stack-circle na-stack-plus">+{totalWaiting - 3}</span>
-                      )}
-                    </span>
-                    <span className="na-dock-caption">
-                      {firstItem ? `Next: ${firstItem.label}` : `${totalWaiting} waiting`}
-                    </span>
-                  </span>
-                ) : (
-                  <span className="na-dock-calm">No pending cases across queues</span>
-                )}
-                <span className="na-hero-chip">
-                  {totalWaiting > 0 ? 'Handle next →' : 'Browse'}
-                </span>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              className="na-hero-card na-hero-surface"
-              onClick={() => onOpen(instantCount > dispatchCount + visitsCount ? 'instant-help' : 'requests', '')}
-            >
-              <div className="na-hero-top">
-                <span className="na-hero-label">Help &amp; visit tasks</span>
-                <span className="na-hero-mini-icon" aria-hidden="true">
-                  <Icon name="requests" size={16} />
-                </span>
-              </div>
-
-              <div className="na-inline-val">
-                <strong className="na-hero-value">{serviceTasksTotal.toLocaleString('en-IN')}</strong>
-                <span>open</span>
-              </div>
-
-              <div className="na-progress-block">
-                <div className="na-progress-labels">
-                  <strong>{dispatchCount} dispatch · {visitsCount} visits</strong>
-                  <span>{instantCount} instant</span>
+            {/* Card 2: Service & Onboarding Breakdown */}
+            <section className="flex flex-col justify-between rounded-[20px] border border-tb-border bg-tb-surface p-5">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-[16px] font-semibold text-tb-ink">Active Tasks</h3>
+                  <p className="mt-0.5 text-[12px] text-tb-ink-muted">
+                    {serviceTasksTotal} service · {membersCount} onboarding
+                  </p>
                 </div>
-                <div className="na-segments" aria-hidden="true">
-                  <span className={dispatchCount > 0 ? 'is-blue' : ''} />
-                  <span className={visitsCount > 0 ? 'is-violet' : ''} />
-                  <span className={instantCount > 0 ? 'is-amber' : ''} />
-                </div>
-              </div>
-            </button>
-
-            <div className="na-hero-card na-hero-dark">
-              <div className="na-dark-copy">
-                <span className="na-hero-label">Queue health</span>
-                <div className="na-dark-pct">
-                  <strong>{clearPct}</strong>
-                  <span>%</span>
-                </div>
-                <span className="na-dark-sub">
-                  {clearedQueues} of {totalQueues} work queues clear
-                </span>
                 <button
                   type="button"
-                  className="na-dark-refresh"
+                  onClick={() => setRefresh((n) => n + 1)}
                   disabled={loading}
-                  onClick={() => setRefresh((value) => value + 1)}
+                  aria-label="Refresh queues"
+                  title="Refresh queues"
+                  className="flex h-7 w-7 shrink-0 cursor-pointer appearance-none items-center justify-center rounded-full border border-tb-border bg-transparent text-tb-ink-muted transition-colors hover:border-tb-primary hover:text-tb-primary-ink disabled:opacity-50"
                 >
                   <Icon name="refresh" size={13} />
-                  {loading ? 'Refreshing…' : 'Refresh now'}
                 </button>
               </div>
 
-              <div className="na-dark-ring-wrap">
-                <svg
-                  viewBox="0 0 108 108"
-                  width="104"
-                  height="104"
-                  role="img"
-                  aria-label={`Queue clearance: ${clearPct}% of queues clear`}
-                >
-                  <circle
-                    cx="54"
-                    cy="54"
-                    r={ringRadius}
-                    fill="none"
-                    stroke="rgba(255, 255, 255, 0.12)"
-                    strokeWidth="10"
-                  />
-                  <circle
-                    cx="54"
-                    cy="54"
-                    r={ringRadius}
-                    fill="none"
-                    stroke={totalWaiting === 0 ? '#22c55e' : '#ff8400'}
-                    strokeWidth="10"
-                    strokeLinecap="round"
-                    visibility={clearPct === 0 ? 'hidden' : undefined}
-                    strokeDasharray={ringCircumference}
-                    strokeDashoffset={ringOffset}
-                    transform="rotate(-90 54 54)"
-                    style={{ transition: 'stroke-dashoffset 0.6s ease' }}
-                  />
-                  <text
-                    x="54"
-                    y="50"
-                    textAnchor="middle"
-                    dominantBaseline="central"
-                    fill="#ffffff"
-                    fontSize="16"
-                    fontWeight="800"
-                  >
-                    {clearedQueues}/{totalQueues}
-                  </text>
-                  <text
-                    x="54"
-                    y="66"
-                    textAnchor="middle"
-                    dominantBaseline="central"
-                    fill="#9cb5e8"
-                    fontSize="9.5"
-                    fontWeight="600"
-                  >
-                    clear
-                  </text>
-                </svg>
+              <div className="mt-3 space-y-2.5">
+                {(
+                  [
+                    { id: 'dispatch', label: 'Needs Volunteer', count: dispatchCount },
+                    { id: 'visits', label: 'Visit Reviews', count: visitsCount },
+                    { id: 'instant', label: 'Instant Help', count: instantCount },
+                    { id: 'members', label: 'Memberships', count: membersCount },
+                  ] as const
+                ).map((item) => {
+                  const pct =
+                    totalWaiting > 0 ? Math.min(100, Math.round((item.count / totalWaiting) * 100)) : 0;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setActiveFilter(item.id)}
+                      className="flex w-full cursor-pointer appearance-none flex-col gap-1 rounded-xl border-0 bg-transparent p-1 text-left transition-colors hover:bg-tb-surface-muted"
+                    >
+                      <div className="flex items-center justify-between text-[12.5px]">
+                        <span className="font-medium text-tb-ink">{item.label}</span>
+                        <span className="font-semibold text-tb-primary-ink">{item.count}</span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-tb-surface-muted">
+                        <div
+                          className="h-full rounded-full bg-tb-accent transition-all"
+                          style={{ width: `${item.count > 0 ? Math.max(8, pct) : 0}%` }}
+                        />
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
-            </div>
-          </div>
+            </section>
 
-          {/* Row 2: Priority Action Stream (Left 1.85fr) + All 5 Queues Breakdown (Right 1fr) */}
-          <div className="na-main-row">
-            <section className="na-card na-inbox-card" aria-labelledby="na-inbox-heading">
-              <div className="na-inbox-head">
+            {/* Card 3: Queue Health Ring */}
+            <section className="flex flex-col justify-between rounded-[20px] border border-tb-border bg-tb-surface p-5">
+              <div className="flex items-start justify-between gap-3">
                 <div>
-                  <h3 id="na-inbox-heading">Priority Action List</h3>
-                  <p>
-                    {totalWaiting > 0
-                      ? 'Sorted by urgency — select any item to open and resolve it.'
-                      : 'Items appear here automatically whenever a member or request needs staff action.'}
+                  <h3 className="text-[16px] font-semibold text-tb-ink">Queue Health</h3>
+                  <p className="mt-0.5 text-[12px] text-tb-ink-muted">
+                    {clearedQueues} of {totalQueues} queues clear
                   </p>
                 </div>
+                <span className="inline-flex shrink-0 items-center rounded-full bg-tb-primary-soft px-3 py-1 text-[11px] font-semibold text-tb-primary-ink">
+                  {clearPct}% Clear
+                </span>
+              </div>
 
-                <div className="na-filter-pills" role="group" aria-label="Filter action list by queue">
-                  <button
-                    type="button"
-                    className="na-filter-pill"
-                    aria-pressed={activeFilter === 'all'}
-                    onClick={() => setActiveFilter('all')}
-                  >
-                    All <span>{totalWaiting}</span>
-                  </button>
-                  {groups.map((group) => {
-                    const c = group.queue?.total ?? 0;
+              <div className="my-2 flex items-center justify-center gap-5">
+                <div className="relative flex h-24 w-24 shrink-0 items-center justify-center">
+                  <svg viewBox="0 0 100 100" className="h-24 w-24 -rotate-90">
+                    <circle
+                      cx="50"
+                      cy="50"
+                      r={ringRadius}
+                      fill="none"
+                      stroke="var(--tb-surface-muted)"
+                      strokeWidth="9"
+                    />
+                    <circle
+                      cx="50"
+                      cy="50"
+                      r={ringRadius}
+                      fill="none"
+                      stroke="var(--tb-primary)"
+                      strokeWidth="9"
+                      strokeLinecap="round"
+                      strokeDasharray={ringCircumference}
+                      strokeDashoffset={ringOffset}
+                    />
+                  </svg>
+                  <span className="absolute text-lg font-bold text-tb-ink">{clearPct}%</span>
+                </div>
+                <div className="space-y-1 text-[12px] text-tb-ink-muted">
+                  <p className="font-semibold text-tb-ink">
+                    {clearPct === 100 ? 'Healthy Operations' : 'Items In Progress'}
+                  </p>
+                  <p>Auto-refreshes every 30s while this tab is open.</p>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          {/* Row 2: Priority Action Stream + Work Queues Breakdown */}
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+            {/* Left: Priority Action Stream */}
+            <section className="flex flex-col rounded-[20px] border border-tb-border bg-tb-surface p-5 lg:col-span-7">
+              <header className="mb-4 flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-[16px] font-semibold text-tb-ink">Priority Action Stream</h3>
+                  <p className="mt-0.5 text-[12px] text-tb-ink-muted">
+                    Click any item to jump straight into its review screen
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Filter queue items">
+                  {(
+                    [
+                      { id: 'all', label: `All (${allItems.length})` },
+                      { id: 'safety', label: `Safety (${safetyCount})` },
+                      { id: 'dispatch', label: `Dispatch (${dispatchCount})` },
+                      { id: 'visits', label: `Visits (${visitsCount})` },
+                      { id: 'instant', label: `Instant (${instantCount})` },
+                      { id: 'members', label: `Members (${membersCount})` },
+                    ] as const
+                  ).map((chip) => {
+                    const active = activeFilter === chip.id;
                     return (
                       <button
-                        key={group.id}
+                        key={chip.id}
                         type="button"
-                        className="na-filter-pill"
-                        aria-pressed={activeFilter === group.id}
-                        onClick={() => setActiveFilter(group.id)}
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setActiveFilter(chip.id)}
+                        className={[
+                          'cursor-pointer appearance-none rounded-full border-0 px-3 py-1 text-[11.5px] font-medium transition-colors',
+                          active
+                            ? 'bg-tb-dark-pill text-white'
+                            : 'bg-tb-surface-muted text-tb-ink-muted hover:text-tb-ink',
+                        ].join(' ')}
                       >
-                        {queueDetails[group.id].shortLabel} <span>{c}</span>
+                        {chip.label}
                       </button>
                     );
                   })}
                 </div>
-              </div>
+              </header>
 
-              {queueErrors.length > 0 && (
-                <div className="na-error-banner" role="alert">
-                  <Icon name="complaints" size={17} />
-                  <div>
-                    {queueErrors.map((g) => (
-                      <p key={g.id}>
-                        <strong>{g.title}:</strong> {g.error}
-                      </p>
-                    ))}
-                  </div>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-secondary"
-                    disabled={loading}
-                    onClick={() => setRefresh((value) => value + 1)}
-                  >
-                    Retry
-                  </button>
+              {visibleItems.length === 0 ? (
+                <div className="flex flex-col items-center justify-center rounded-2xl bg-tb-surface-muted/50 py-10 text-center">
+                  <span className="flex h-11 w-11 items-center justify-center rounded-full bg-tb-primary-soft text-tb-primary-ink">
+                    <Icon name="check" size={20} />
+                  </span>
+                  <h4 className="mt-3 text-sm font-semibold text-tb-ink">All caught up</h4>
+                  <p className="mt-1 text-xs text-tb-ink-muted">
+                    No pending items in this filter right now.
+                  </p>
                 </div>
-              )}
-
-              {visibleItems.length > 0 ? (
-                <ul className="na-action-list" role="list">
+              ) : (
+                <ul className="divide-y divide-tb-border/70">
                   {visibleItems.map((item) => (
                     <li key={item.key}>
                       <button
                         type="button"
-                        className="na-action-row"
-                        data-tone={item.meta.tone}
                         onClick={() => onOpen(item.destination, item.id)}
+                        className="flex w-full cursor-pointer appearance-none items-center gap-3 rounded-xl border-0 bg-transparent px-2 py-3 text-left transition-colors hover:bg-tb-surface-muted"
                       >
-                        <span className="na-action-icon" aria-hidden="true">
-                          <Icon name={item.meta.icon} size={18} />
+                        <span
+                          className={[
+                            'flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-bold',
+                            badgeToneClass(item.meta.tone),
+                          ].join(' ')}
+                        >
+                          {initialsFrom(item.label)}
                         </span>
-                        <span className="na-action-copy">
-                          <span className="na-action-top">
-                            <strong>{item.label}</strong>
-                            <span className="na-action-badge">{item.meta.badge}</span>
-                            {item.detail && <code className="na-action-ref">{item.detail}</code>}
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[13.5px] font-semibold text-tb-ink">
+                            {item.label}
                           </span>
-                          <small>{item.meta.hint}</small>
+                          <span className="block truncate text-[11.5px] text-tb-ink-muted">
+                            {item.detail ? `${item.detail} · ${item.meta.hint}` : item.meta.hint}
+                          </span>
                         </span>
-                        <span className="na-action-cta">
-                          Resolve <Icon name="arrowRight" size={14} />
+                        <span
+                          className={[
+                            'hidden shrink-0 items-center rounded-full px-3 py-1 text-[11px] font-semibold sm:inline-flex',
+                            badgeToneClass(item.meta.tone),
+                          ].join(' ')}
+                        >
+                          {item.meta.badge}
+                        </span>
+                        <span className="text-tb-ink-muted">
+                          <Icon name="arrowRight" size={14} />
                         </span>
                       </button>
                     </li>
                   ))}
                 </ul>
-              ) : (
-                <div className="na-all-clear">
-                  <span className="na-clear-badge" aria-hidden="true">
-                    <Icon name="check" size={22} />
-                  </span>
-                  <strong>
-                    {activeFilter === 'all'
-                      ? 'Everything is caught up!'
-                      : `No waiting items in ${queueDetails[activeFilter].shortLabel}`}
-                  </strong>
-                  <p>
-                    {activeFilter === 'all'
-                      ? 'There are no pending safety alerts, unassigned requests, visit reviews, or applications right now.'
-                      : queueDetails[activeFilter].summaryDesc}
-                  </p>
-                  <div className="na-clear-actions">
-                    {activeFilter !== 'all' ? (
-                      <>
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => setActiveFilter('all')}
-                        >
-                          Show all queues
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-primary btn-sm"
-                          onClick={() => {
-                            const target = groups.find((g) => g.id === activeFilter);
-                            if (target) onOpen(target.destination, '');
-                          }}
-                        >
-                          {queueDetails[activeFilter].action} <Icon name="arrowRight" size={14} />
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => onOpen('requests', '')}
-                        >
-                          View service requests
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => onOpen('memberships', '')}
-                        >
-                          View memberships
-                        </button>
-                      </>
-                    )}
-                  </div>
-                </div>
               )}
             </section>
 
-            <aside className="na-card na-breakdown-card" aria-labelledby="na-breakdown-heading">
-              <header className="na-breakdown-head">
-                <div>
-                  <h3 id="na-breakdown-heading">Work Queues</h3>
-                  <p>Jump directly to any workspace</p>
-                </div>
-                <span className="na-auto-tag">Live · 30s</span>
+            {/* Right: Work Queues Breakdown */}
+            <aside className="flex flex-col rounded-[20px] border border-tb-border bg-tb-surface p-5 lg:col-span-5">
+              <header className="mb-4">
+                <h3 className="text-[16px] font-semibold text-tb-ink">Work Queues</h3>
+                <p className="mt-0.5 text-[12px] text-tb-ink-muted">
+                  All municipal queues by status and volume
+                </p>
               </header>
 
-              <div className="na-summary-box" role="group" aria-label="Category totals">
-                <div>
-                  <span>Safety</span>
-                  <strong>{safetyCount.toLocaleString('en-IN')}</strong>
-                </div>
-                <div>
-                  <span>Requests</span>
-                  <strong>{serviceTasksTotal.toLocaleString('en-IN')}</strong>
-                </div>
-                <div>
-                  <span>Members</span>
-                  <strong>{membersCount.toLocaleString('en-IN')}</strong>
-                </div>
+              <div className="grid grid-cols-12 rounded-xl bg-tb-surface-muted px-3.5 py-2 text-[10.5px] font-semibold tracking-wider text-tb-ink-muted uppercase">
+                <span className="col-span-6">Queue</span>
+                <span className="col-span-3">Status</span>
+                <span className="col-span-3 text-right">Count</span>
               </div>
 
-              <ol className="na-queue-bars" role="list">
-                {groups.map((group, idx) => {
-                  const total = group.queue?.total ?? 0;
+              <ol className="divide-y divide-tb-border/70">
+                {groups.map((group) => {
                   const meta = queueDetails[group.id];
-                  const barWidth =
-                    total > 0 ? Math.min(94, Math.max(34, total * 26)) : 14;
+                  const count = group.queue?.total ?? 0;
+                  const capped = group.queue?.capped;
                   return (
                     <li key={group.id}>
                       <button
                         type="button"
-                        className="na-bar-row"
                         onClick={() => onOpen(group.destination, '')}
+                        className="grid w-full cursor-pointer appearance-none grid-cols-12 items-center gap-2 border-0 bg-transparent px-2 py-3 text-left transition-colors hover:bg-tb-surface-muted"
                       >
-                        <div className="na-bar-top">
-                          <span className="na-bar-idx">{idx + 1}</span>
-                          <span className="na-bar-title">{group.title}</span>
-                          <strong className={`na-bar-val${total > 0 ? ' is-nonzero' : ''}`}>
-                            {total.toLocaleString('en-IN')}{group.queue?.capped ? '+' : ''}
-                          </strong>
-                        </div>
-                        <p className="na-bar-desc">{meta.summaryDesc}</p>
-                        <span className="na-bar-track" aria-hidden="true">
+                        <div className="col-span-6 flex min-w-0 items-center gap-2.5">
                           <span
-                            className={`na-bar-fill ${meta.barClass}`}
-                            style={{ width: `${barWidth}%` }}
-                          />
-                        </span>
+                            className={[
+                              'flex h-8 w-8 shrink-0 items-center justify-center rounded-xl',
+                              badgeToneClass(meta.tone),
+                            ].join(' ')}
+                          >
+                            <Icon name={meta.icon} size={15} />
+                          </span>
+                          <span className="min-w-0">
+                            <span className="block truncate text-[13px] font-semibold text-tb-ink">
+                              {meta.shortLabel}
+                            </span>
+                            <span className="block truncate text-[11px] text-tb-ink-muted">
+                              {meta.action}
+                            </span>
+                          </span>
+                        </div>
+                        <div className="col-span-3">
+                          <span
+                            className={[
+                              'inline-flex items-center rounded-full px-2.5 py-0.5 text-[10.5px] font-semibold',
+                              count > 0
+                                ? group.id === 'safety'
+                                  ? 'bg-tb-danger-soft text-tb-danger'
+                                  : 'bg-tb-primary-soft text-tb-primary-ink'
+                                : 'bg-tb-surface-muted text-tb-ink-muted',
+                            ].join(' ')}
+                          >
+                            {count > 0 ? 'Active' : 'Clear'}
+                          </span>
+                        </div>
+                        <strong className="col-span-3 text-right text-[14px] font-bold text-tb-primary-ink">
+                          {capped ? `${count}+` : count}
+                        </strong>
                       </button>
                     </li>
                   );

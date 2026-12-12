@@ -4,6 +4,7 @@ import './globals.css';
 import './admin-overview.css';
 import './admin-workspace.css';
 import './admin-sign-in.css';
+import './tailwind.css';
 
 export const metadata: Metadata = {
   title: {

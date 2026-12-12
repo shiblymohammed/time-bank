@@ -57,72 +57,105 @@ export function ActivityTrend({ points }: { points?: ActivityPoint[] | undefined
   const total = data.reduce((sum, point) => sum + point.records, 0);
 
   return (
-    <section className="ov-card ov-data-activity" aria-labelledby="ov-activity-title">
-      <header className="ov-section-head">
+    <section
+      aria-labelledby="ov-activity-title"
+      className="flex flex-col rounded-[20px] border border-tb-border bg-tb-surface p-5"
+    >
+      <header className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 id="ov-activity-title">Platform activity</h2>
-          <p>Monthly records over the last {months} months</p>
+          <h2 id="ov-activity-title" className="text-[16px] font-semibold text-tb-ink">
+            Platform Activity
+          </h2>
+          <p className="mt-0.5 text-[12px] text-tb-ink-muted">
+            {total.toLocaleString('en-IN')} records over the last {months} months
+          </p>
         </div>
-        <div className="ov-da-controls">
+        <div className="flex flex-wrap items-center gap-2">
           <select
-            className="ov-da-select"
             aria-label="Activity metric"
             value={metric}
             onChange={(event) => setMetric(event.currentTarget.value as MetricFilter)}
+            className="cursor-pointer rounded-full border border-tb-border bg-tb-surface px-3 py-1.5 text-[12px] font-medium text-tb-ink focus:border-tb-primary focus:outline-none"
           >
-            {filterOptions.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
-          </select>
-          <div className="ov-da-toggle" role="group" aria-label="Time range">
-            {([3, 6] as const).map((period) => (
-              <button
-                key={period}
-                type="button"
-                aria-label={`Last ${period} months`}
-                aria-pressed={months === period}
-                onClick={() => setMonths(period)}
-              >
-                {period}M
-              </button>
+            {filterOptions.map(({ key, label }) => (
+              <option key={key} value={key}>
+                {label}
+              </option>
             ))}
+          </select>
+          <div className="inline-flex items-center gap-1" role="group" aria-label="Time range">
+            {([3, 6] as const).map((period) => {
+              const active = months === period;
+              return (
+                <button
+                  key={period}
+                  type="button"
+                  aria-label={`Last ${period} months`}
+                  aria-pressed={active}
+                  onClick={() => setMonths(period)}
+                  className={[
+                    'cursor-pointer appearance-none rounded-full border-0 px-3.5 py-1.5 text-[12px] font-medium transition-colors',
+                    active
+                      ? 'bg-tb-dark-pill text-white'
+                      : 'bg-tb-surface-muted text-tb-ink-muted hover:text-tb-ink',
+                  ].join(' ')}
+                >
+                  {period}M
+                </button>
+              );
+            })}
           </div>
         </div>
       </header>
       {data.length === 0 ? (
-        <p className="ov-feed-state">Monthly activity is unavailable.</p>
+        <p className="py-12 text-center text-xs text-tb-ink-muted">
+          Monthly activity is unavailable.
+        </p>
       ) : (
-        <>
-          <div className="ov-da-total">
-            <strong>{total.toLocaleString('en-IN')}</strong>
-            <span>records in this period</span>
-          </div>
-          <div className="ov-da-chart">
-            <ResponsiveContainer width="100%" height={212} minWidth={0}>
-              <AreaChart data={data} accessibilityLayer margin={{ top: 8, right: 10, bottom: 0, left: 0 }}>
-                <defs>
-                  <linearGradient id="overviewActivityFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="var(--admin-blue)" stopOpacity={0.24} />
-                    <stop offset="100%" stopColor="var(--admin-blue)" stopOpacity={0.02} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid stroke={palette.grid} vertical={false} />
-                <XAxis dataKey="month" tick={tick} axisLine={false} tickLine={false} />
-                <YAxis width={34} allowDecimals={false} tick={tick} axisLine={false} tickLine={false} />
-                <Tooltip contentStyle={tooltipStyle} />
-                <Area
-                  type="linear"
-                  name="Records"
-                  dataKey="records"
-                  stroke="var(--admin-blue)"
-                  strokeWidth={2}
-                  fill="url(#overviewActivityFill)"
-                  dot={{ r: 3, fill: 'var(--admin-panel)' }}
-                  activeDot={{ r: 5, fill: 'var(--admin-warning-solid)', stroke: 'var(--admin-panel)' }}
-                  isAnimationActive={false}
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
-        </>
+        <div className="mt-2 h-[220px] w-full">
+          <ResponsiveContainer width="100%" height={220} minWidth={0}>
+            <BarChart
+              data={data}
+              accessibilityLayer
+              barCategoryGap="28%"
+              margin={{ top: 8, right: 8, bottom: 0, left: -12 }}
+            >
+              <XAxis
+                dataKey="month"
+                tick={{ fill: 'var(--tb-ink-muted)', fontSize: 11 }}
+                axisLine={false}
+                tickLine={false}
+              />
+              <YAxis
+                width={40}
+                allowDecimals={false}
+                tick={{ fill: 'var(--tb-ink-muted)', fontSize: 11 }}
+                axisLine={false}
+                tickLine={false}
+              />
+              <Tooltip
+                cursor={{ fill: 'transparent' }}
+                contentStyle={{
+                  border: '1px solid var(--tb-border)',
+                  borderRadius: 14,
+                  background: 'var(--tb-surface)',
+                  color: 'var(--tb-ink)',
+                  padding: '8px 12px',
+                  fontSize: 12,
+                }}
+              />
+              <Bar
+                name="Records"
+                dataKey="records"
+                fill="var(--tb-primary)"
+                radius={[999, 999, 999, 999]}
+                maxBarSize={18}
+                background={{ fill: 'var(--tb-surface-muted)', radius: 999 }}
+                isAnimationActive={false}
+              />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
       )}
     </section>
   );

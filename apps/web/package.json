@@ -26,11 +26,13 @@
   "devDependencies": {
     "@ktb/eslint-config": "workspace:*",
     "@ktb/tsconfig": "workspace:*",
+    "@tailwindcss/postcss": "^4.3.5",
     "@types/node": "^22.7.9",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "eslint": "^9.13.0",
     "eslint-config-next": "^15.0.3",
+    "tailwindcss": "^4.3.5",
     "typescript": "^5.6.3"
   }
 }

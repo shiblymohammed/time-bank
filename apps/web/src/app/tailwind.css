@@ -1,0 +1,120 @@
+@layer base, theme, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+/* Seamless obsidian outer frame around all edges of the screen & rounded main canvas */
+.app-container[data-admin-theme],
+.app-container[data-admin-theme]:not([data-merchant-only='true']) {
+  background: var(--tb-sidebar-bg) !important;
+}
+
+@media (min-width: 901px) {
+  .app-container[data-admin-theme]:not([data-merchant-only='true']) > .main-wrapper {
+    margin: 10px 10px 10px 0 !important;
+    border-radius: 20px !important;
+    background: var(--tb-bg) !important;
+  }
+
+  .app-container[data-admin-theme]:not([data-merchant-only='true']) > .main-wrapper > .content-body {
+    background: var(--tb-bg) !important;
+  }
+
+  .app-container[data-admin-theme]:not([data-merchant-only='true']) > .main-wrapper > .top-bar.admin-topbar {
+    border-radius: 20px 20px 0 0 !important;
+  }
+}
+
+/*
+ * Parallel Tailwind v4 design tokens (Obsidian Sidebar + Electric Violet + Crisp White Canvas).
+ * Preflight is intentionally omitted until legacy CSS files are retired.
+ */
+:root {
+  /* Obsidian sidebar tokens */
+  --tb-sidebar-bg: #111113;
+  --tb-sidebar-surface: #1c1c20;
+  --tb-sidebar-card: #202024;
+  --tb-sidebar-border: #2a2a30;
+  --tb-sidebar-ink: #e4e4ec;
+  --tb-sidebar-muted: #9a9aa4;
+
+  /* Crisp white canvas & bordered card surfaces */
+  --tb-bg: #ffffff;
+  --tb-surface: #ffffff;
+  --tb-surface-muted: #f4f4f8;
+  --tb-border: #e8e8f0;
+  --tb-ink: #14141b;
+  --tb-ink-muted: #787887;
+
+  /* Electric Violet primary accent */
+  --tb-primary: #6c2bff;
+  --tb-primary-hover: #5a1fe6;
+  --tb-primary-soft: #efe8ff;
+  --tb-primary-ink: #5e24e6;
+
+  /* Secondary & semantic accents */
+  --tb-accent: #df6d1e;
+  --tb-accent-soft: #fef3e8;
+  --tb-danger: #d6335c;
+  --tb-danger-soft: #fde8ee;
+  --tb-info: #2563eb;
+  --tb-info-soft: #dbeafe;
+  --tb-dark-pill: #14141b;
+}
+
+[data-admin-theme="dark"] {
+  --tb-sidebar-bg: #0b0b0d;
+  --tb-sidebar-surface: #18181c;
+  --tb-sidebar-card: #1e1e23;
+  --tb-sidebar-border: #27272f;
+  --tb-sidebar-ink: #e4e4ec;
+  --tb-sidebar-muted: #9a9aa4;
+
+  --tb-bg: #111116;
+  --tb-surface: #181820;
+  --tb-surface-muted: #22222d;
+  --tb-border: #2c2c3a;
+  --tb-ink: #f3f3f8;
+  --tb-ink-muted: #9b9baa;
+
+  --tb-primary: #7c44ff;
+  --tb-primary-hover: #6c2bff;
+  --tb-primary-soft: #261b47;
+  --tb-primary-ink: #c7b0ff;
+
+  --tb-accent: #f08338;
+  --tb-accent-soft: #382214;
+  --tb-danger: #f45b82;
+  --tb-danger-soft: #3b1824;
+  --tb-info: #60a5fa;
+  --tb-info-soft: #182744;
+  --tb-dark-pill: #f3f3f8;
+}
+
+@theme inline {
+  --color-tb-sidebar-bg: var(--tb-sidebar-bg);
+  --color-tb-sidebar-surface: var(--tb-sidebar-surface);
+  --color-tb-sidebar-card: var(--tb-sidebar-card);
+  --color-tb-sidebar-border: var(--tb-sidebar-border);
+  --color-tb-sidebar-ink: var(--tb-sidebar-ink);
+  --color-tb-sidebar-muted: var(--tb-sidebar-muted);
+
+  --color-tb-bg: var(--tb-bg);
+  --color-tb-surface: var(--tb-surface);
+  --color-tb-surface-muted: var(--tb-surface-muted);
+  --color-tb-border: var(--tb-border);
+  --color-tb-ink: var(--tb-ink);
+  --color-tb-ink-muted: var(--tb-ink-muted);
+
+  --color-tb-primary: var(--tb-primary);
+  --color-tb-primary-hover: var(--tb-primary-hover);
+  --color-tb-primary-soft: var(--tb-primary-soft);
+  --color-tb-primary-ink: var(--tb-primary-ink);
+
+  --color-tb-accent: var(--tb-accent);
+  --color-tb-accent-soft: var(--tb-accent-soft);
+  --color-tb-danger: var(--tb-danger);
+  --color-tb-danger-soft: var(--tb-danger-soft);
+  --color-tb-info: var(--tb-info);
+  --color-tb-info-soft: var(--tb-info-soft);
+  --color-tb-dark-pill: var(--tb-dark-pill);
+}
