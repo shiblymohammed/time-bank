@@ -111,6 +111,7 @@ function refusal(body: unknown, status: number) {
 /** File responses must use one of the dashboard's supported content types. */
 const FILE_TYPES = [
   'application/pdf',
+  'application/zip',
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   'text/csv',
   // Ward NOCs: a photo or a scan.

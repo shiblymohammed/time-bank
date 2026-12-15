@@ -82,8 +82,12 @@ const ROUTES: [methods: string, pattern: RegExp][] = [
   ['GET', new RegExp(`^${ORG}/community/events/${ID}/photo$`, 'i')],
   ['GET', new RegExp(`^${ORG}/community/events/${ID}/attendees$`, 'i')],
   ['GET', new RegExp(`^${ORG}/community/events/${ID}/check-in-qr$`, 'i')],
+  ['GET PUT', new RegExp(`^${ORG}/community/events/${ID}/invitees$`, 'i')],
+  ['PUT', new RegExp(`^${ORG}/community/events/${ID}/(?:certificate-signature|certificate-secondary-signature|certificate-seal)$`, 'i')],
+  ['GET', new RegExp(`^${ORG}/community/events/${ID}/(?:certificate|certificate-preview|certificates-zip)$`, 'i')],
   ['POST', new RegExp(`^${ORG}/community/events/${ID}/attendees/confirm-all$`, 'i')],
   ['POST', new RegExp(`^${ORG}/community/events/${ID}/attendees/${ID}/confirm$`, 'i')],
+  ['PUT', new RegExp(`^${ORG}/community/events/${ID}/attendees/${ID}/mark$`, 'i')],
   ['DELETE', new RegExp(`^${ORG}/community/announcements/${ID}$`, 'i')],
   ['GET', new RegExp(`^${ORG}/community/posts/pending$`, 'i')],
   ['GET', new RegExp(`^${ORG}/community/posts/${ID}/photo$`, 'i')],
@@ -112,7 +116,7 @@ const allowed = (method: string, resource: string) =>
       (methods === '*' || methods.split(' ').includes(method)) && pattern.test(resource),
   );
 const FILE_DOWNLOADS =
-  /(?:\/reports(?:\/sponsor\/[a-f0-9-]+)?\/download|\/loyalty\/achievements\/[a-f0-9-]+\/certificate|\/loyalty\/shops\/[a-f0-9-]+\/photo|\/catalogue\/global\/[a-f0-9-]+\/photo|\/memberships\/documents\/[a-f0-9-]+\/file|\/memberships\/[a-f0-9-]+\/photo|\/community\/posts\/[a-f0-9-]+\/photo|\/community\/events\/[a-f0-9-]+\/photo|\/requests\/[a-f0-9-]+\/(?:member-photo|photo|voice-note)|\/instant-help\/[a-f0-9-]+\/(?:photos\/[a-f0-9-]+|voice))$/i;
+  /(?:\/reports(?:\/sponsor\/[a-f0-9-]+)?\/download|\/loyalty\/achievements\/[a-f0-9-]+\/certificate|\/loyalty\/shops\/[a-f0-9-]+\/photo|\/catalogue\/global\/[a-f0-9-]+\/photo|\/memberships\/documents\/[a-f0-9-]+\/file|\/memberships\/[a-f0-9-]+\/photo|\/community\/posts\/[a-f0-9-]+\/photo|\/community\/events\/[a-f0-9-]+\/(?:photo|certificate|certificate-preview|certificates-zip)|\/requests\/[a-f0-9-]+\/(?:member-photo|photo|voice-note)|\/instant-help\/[a-f0-9-]+\/(?:photos\/[a-f0-9-]+|voice))$/i;
 const POST_PHOTO = new RegExp(`^${ORG}/community/(?:posts|events)/${ID}/photo$`, 'i');
 const SHOP_PHOTO = new RegExp(`^${ORG}/loyalty/shops/${ID}/photo$`, 'i');
 const SERVICE_PHOTO = /^\/catalogue\/global\/[a-f0-9-]+\/photo$/i;

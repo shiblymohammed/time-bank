@@ -1,8 +1,15 @@
 'use client';
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { backend, backendFormData } from '@/lib/api';
+import { allMemberships, backend, backendFormData, downloadFile } from '@/lib/api';
 import { Icon } from '@/components/shared/icons';
+
+type OrgMember = {
+  id: string;
+  membershipNumber?: string | null;
+  status: string;
+  user?: { phoneE164?: string | null; fullName?: string | null };
+};
 
 type CommunityEvent = {
   id: string;
@@ -22,6 +29,18 @@ type CommunityEvent = {
   latitude?: number | null;
   /** Set when the event has a cover image; changes only if the image does. */
   photo_version?: string | null;
+  enrollment_mode?: 'OPEN' | 'SELECTED_MEMBERS';
+  cohort_label?: string | null;
+  issues_certificate?: boolean;
+  certificate_has_marks?: boolean;
+  certificate_signatory_name?: string | null;
+  certificate_signatory_title?: string | null;
+  certificate_secondary_signatory_name?: string | null;
+  certificate_secondary_signatory_title?: string | null;
+  has_certificate_signature?: boolean;
+  has_secondary_signature?: boolean;
+  has_certificate_seal?: boolean;
+  invited_count?: number;
 };
 const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const PHOTO_MAX_BYTES = 5 * 1024 * 1024;
@@ -37,9 +56,13 @@ type Attendee = {
   confirmedAt: string | null;
   creditsEarned: number | null;
   creditsHeld: boolean | null;
+  certificateMark?: string | null;
+  certificateCode?: string | null;
 };
 type Roster = {
   earnsCredits: boolean;
+  issuesCertificate?: boolean;
+  certificateHasMarks?: boolean;
   ended: boolean;
   cancelled: boolean;
   usesCheckIn: boolean;
@@ -57,6 +80,11 @@ const emptyEvent = {
   latitude: '',
   longitude: '',
   radius: '200',
+  cohortLabel: '',
+  certificateSignatoryName: '',
+  certificateSignatoryTitle: '',
+  certificateSecondarySignatoryName: '',
+  certificateSecondarySignatoryTitle: '',
 };
 
 /** The QR code staff show at the venue. Members scan it in the app to check in on the spot. */
@@ -117,13 +145,15 @@ function EventCheckInQr({ path, title }: { path: string; title: string }) {
     </div>
   );
 }
-/** Staff confirm who attended an ended credit-earning event; each confirmation pays once. */
+/** Staff confirm who attended an ended credit-earning or certificate event. */
 function EventAttendance({ path, onChanged }: { path: string; onChanged: () => void }) {
   const [roster, setRoster] = useState<Roster | null>(null);
   const [minutes, setMinutes] = useState<Record<string, string>>({});
+  const [marks, setMarks] = useState<Record<string, string>>({});
   const [loadError, setLoadError] = useState('');
   const [rowError, setRowError] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
   const [cap, setCap] = useState('');
   const [allNotice, setAllNotice] = useState('');
@@ -142,7 +172,9 @@ function EventAttendance({ path, onChanged }: { path: string; onChanged: () => v
       );
       setAllNotice(
         result.confirmed
-          ? `Approved ${result.confirmed} ${result.confirmed === 1 ? 'person' : 'people'} for ${result.creditsEarned} credits in total.`
+          ? roster?.earnsCredits
+            ? `Approved ${result.confirmed} ${result.confirmed === 1 ? 'person' : 'people'} for ${result.creditsEarned} credits in total.`
+            : `Confirmed attendance for ${result.confirmed} ${result.confirmed === 1 ? 'person' : 'people'}.`
           : 'Everyone who checked in is already approved.',
       );
       setRevision((current) => current + 1);
@@ -167,6 +199,12 @@ function EventAttendance({ path, onChanged }: { path: string; onChanged: () => v
             if (person.limitMinutes > 0) next[person.membershipId] ??= String(person.limitMinutes);
           return next;
         });
+        setMarks((current) => {
+          const next = { ...current };
+          for (const person of value.items)
+            next[person.membershipId] ??= person.certificateMark ?? '';
+          return next;
+        });
       })
       .catch((error: unknown) => {
         if (!controller.signal.aborted)
@@ -187,6 +225,12 @@ function EventAttendance({ path, onChanged }: { path: string; onChanged: () => v
               if (person.limitMinutes > 0) next[person.membershipId] ??= String(person.limitMinutes);
             return next;
           });
+          setMarks((current) => {
+            const next = { ...current };
+            for (const person of value.items)
+              next[person.membershipId] ??= person.certificateMark ?? '';
+            return next;
+          });
         })
         .catch(() => {
           /* Quiet background poll: keep current roster on transient errors. */
@@ -198,11 +242,13 @@ function EventAttendance({ path, onChanged }: { path: string; onChanged: () => v
   async function confirm(person: Attendee) {
     if (saving) return;
     const value = Number(minutes[person.membershipId]);
+    const markValue = marks[person.membershipId]?.trim() ?? '';
     setSaving(person.membershipId);
     setRowError((current) => ({ ...current, [person.membershipId]: '' }));
     try {
       await backend(`${path}/attendees/${person.membershipId}/confirm`, 'POST', {
         minutes: value,
+        ...(roster?.certificateHasMarks && markValue ? { mark: markValue } : {}),
       });
       setRevision((current) => current + 1);
       onChanged();
@@ -214,6 +260,60 @@ function EventAttendance({ path, onChanged }: { path: string; onChanged: () => v
       }));
     } finally {
       setSaving(null);
+    }
+  }
+
+  async function saveMark(person: Attendee) {
+    if (saving) return;
+    const markValue = marks[person.membershipId]?.trim() ?? '';
+    setSaving(`mark-${person.membershipId}`);
+    setRowError((current) => ({ ...current, [person.membershipId]: '' }));
+    try {
+      await backend(`${path}/attendees/${person.membershipId}/mark`, 'PUT', {
+        mark: markValue || null,
+      });
+      setRevision((current) => current + 1);
+    } catch (error) {
+      setRowError((current) => ({
+        ...current,
+        [person.membershipId]: error instanceof Error ? error.message : 'Could not save mark.',
+      }));
+    } finally {
+      setSaving(null);
+    }
+  }
+
+  async function downloadCertificate(person: Attendee) {
+    if (downloading) return;
+    setDownloading(person.membershipId);
+    setRowError((current) => ({ ...current, [person.membershipId]: '' }));
+    try {
+      await downloadFile(
+        `${path}/certificate?membershipId=${encodeURIComponent(person.membershipId)}`,
+      );
+    } catch (error) {
+      setRowError((current) => ({
+        ...current,
+        [person.membershipId]:
+          error instanceof Error ? error.message : 'Could not download certificate.',
+      }));
+    } finally {
+      setDownloading(null);
+    }
+  }
+
+  async function downloadAllZip() {
+    if (downloading) return;
+    setDownloading('zip');
+    setAllError('');
+    try {
+      await downloadFile(`${path}/certificates-zip`);
+    } catch (error) {
+      setAllError(
+        error instanceof Error ? error.message : 'Could not download certificates archive.',
+      );
+    } finally {
+      setDownloading(null);
     }
   }
 
@@ -241,6 +341,9 @@ function EventAttendance({ path, onChanged }: { path: string; onChanged: () => v
   const waiting = roster.items.filter(
     (person) => person.checkedInAt && !person.confirmedAt && person.limitMinutes > 0,
   ).length;
+  const confirmedCount = roster.items.filter((person) => person.confirmedAt).length;
+  const hasCert = Boolean(roster.issuesCertificate);
+  const hasMarks = Boolean(roster.issuesCertificate && roster.certificateHasMarks);
   return (
     <div className="cu-att-panel">
       <div className="cu-att-head">
@@ -249,41 +352,63 @@ function EventAttendance({ path, onChanged }: { path: string; onChanged: () => v
             <Icon name="users" size={17} />
           </span>
           <div>
-            <strong>Attendance &amp; Credit Roster</strong>
+            <strong>
+              {roster.earnsCredits && hasCert
+                ? 'Attendance, Credits & Certificates'
+                : hasCert
+                  ? 'Attendance & Certificates Roster'
+                  : 'Attendance & Credit Roster'}
+            </strong>
             <p>
               {roster.usesCheckIn
-                ? `${checkedIn} of ${roster.items.length} signed-up members checked in within ${roster.checkInRadiusMeters} m. Rate: 1 credit / hour (final once approved).`
-                : `Confirm each attendee (1 credit / hour, up to ${roster.durationMinutes} mins; final once approved).`}
+                ? `${checkedIn} of ${roster.items.length} signed-up members checked in within ${roster.checkInRadiusMeters} m.${roster.earnsCredits ? ' Rate: 1 credit / hour (final once approved).' : ''}`
+                : roster.earnsCredits
+                  ? `Confirm each attendee (1 credit / hour, up to ${roster.durationMinutes} mins; final once approved).`
+                  : `Confirm each participant to issue their Certificate of Participation (up to ${roster.durationMinutes} mins).`}
             </p>
           </div>
         </div>
 
-        {roster.usesCheckIn && waiting > 0 && (
-          <div className="cu-att-bulk">
-            <label className="cu-att-cap">
-              <span>Cap mins (optional)</span>
-              <input
-                className="form-input"
-                type="number"
-                min={1}
-                max={1440}
-                placeholder="Max"
-                value={cap}
-                disabled={saving !== null}
-                onChange={(event) => setCap(event.target.value)}
-              />
-            </label>
+        <div className="cu-att-bulk">
+          {hasCert && confirmedCount > 0 && (
             <button
-              className="btn btn-primary btn-sm"
+              className="btn btn-secondary btn-sm"
               type="button"
-              disabled={saving !== null}
-              onClick={() => void confirmAll()}
+              disabled={saving !== null || downloading !== null}
+              onClick={() => void downloadAllZip()}
             >
-              <Icon name="check" size={14} />{' '}
-              {saving === 'all' ? 'Approving…' : `Approve all ${waiting} checked-in`}
+              {downloading === 'zip'
+                ? 'Preparing ZIP…'
+                : `Download all certificates (${confirmedCount}) ZIP`}
             </button>
-          </div>
-        )}
+          )}
+          {roster.usesCheckIn && waiting > 0 && (
+            <>
+              <label className="cu-att-cap">
+                <span>Cap mins (optional)</span>
+                <input
+                  className="form-input"
+                  type="number"
+                  min={1}
+                  max={1440}
+                  placeholder="Max"
+                  value={cap}
+                  disabled={saving !== null}
+                  onChange={(event) => setCap(event.target.value)}
+                />
+              </label>
+              <button
+                className="btn btn-primary btn-sm"
+                type="button"
+                disabled={saving !== null}
+                onClick={() => void confirmAll()}
+              >
+                <Icon name="check" size={14} />{' '}
+                {saving === 'all' ? 'Approving…' : `Approve all ${waiting} checked-in`}
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {allNotice && (
@@ -303,20 +428,18 @@ function EventAttendance({ path, onChanged }: { path: string; onChanged: () => v
         <table className="custom-table cu-att-table">
           <thead>
             <tr>
-              <th scope="col" style={{ width: roster.usesCheckIn ? '32%' : '42%' }}>
-                Member
+              <th scope="col">Member</th>
+              {roster.usesCheckIn && <th scope="col">On-Site Check-In</th>}
+              <th scope="col">Minutes Attended</th>
+              {hasMarks && <th scope="col">Mark / Grade</th>}
+              <th scope="col" style={{ textAlign: 'right' }}>
+                {roster.earnsCredits ? 'Credits' : 'Status'}
               </th>
-              {roster.usesCheckIn && (
-                <th scope="col" style={{ width: '24%' }}>
-                  On-Site Check-In
+              {hasCert && (
+                <th scope="col" style={{ textAlign: 'right' }}>
+                  Certificate
                 </th>
               )}
-              <th scope="col" style={{ width: '26%' }}>
-                Minutes Attended
-              </th>
-              <th scope="col" style={{ width: '18%', textAlign: 'right' }}>
-                Credits
-              </th>
             </tr>
           </thead>
           <tbody>
@@ -370,7 +493,7 @@ function EventAttendance({ path, onChanged }: { path: string; onChanged: () => v
                         <Icon name="clock" size={12} /> {person.attendedMinutes} mins
                       </span>
                     ) : person.limitMinutes < 1 ? (
-                      <span className="mbr-unassigned">Cannot be paid</span>
+                      <span className="mbr-unassigned">Cannot be confirmed</span>
                     ) : (
                       <div className="cu-att-inline-confirm">
                         <input
@@ -402,25 +525,252 @@ function EventAttendance({ path, onChanged }: { path: string; onChanged: () => v
                     )}
                   </td>
 
+                  {hasMarks && (
+                    <td>
+                      <div className="cu-att-inline-confirm">
+                        <input
+                          className="form-input"
+                          style={{ width: '110px' }}
+                          type="text"
+                          maxLength={40}
+                          placeholder="e.g. A+ / 95%"
+                          aria-label={`Certificate mark for ${person.name}`}
+                          value={marks[person.membershipId] ?? ''}
+                          disabled={saving !== null}
+                          onChange={(event) =>
+                            setMarks({ ...marks, [person.membershipId]: event.target.value })
+                          }
+                        />
+                        {person.confirmedAt && (
+                          <button
+                            className="btn btn-secondary btn-sm"
+                            type="button"
+                            disabled={saving !== null}
+                            onClick={() => void saveMark(person)}
+                          >
+                            {saving === `mark-${person.membershipId}` ? 'Saving…' : 'Save'}
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  )}
+
                   <td style={{ textAlign: 'right' }}>
                     {person.confirmedAt ? (
-                      <span
-                        className={`sc-status-pill ${person.creditsHeld ? 'is-paused' : 'is-active'}`}
-                      >
-                        <i aria-hidden="true" /> {person.creditsEarned ?? 0} hrs{' '}
-                        {person.creditsHeld ? '(held)' : 'paid'}
-                      </span>
+                      roster.earnsCredits ? (
+                        <span
+                          className={`sc-status-pill ${person.creditsHeld ? 'is-paused' : 'is-active'}`}
+                        >
+                          <i aria-hidden="true" /> {person.creditsEarned ?? 0} hrs{' '}
+                          {person.creditsHeld ? '(held)' : 'paid'}
+                        </span>
+                      ) : (
+                        <span className="sc-status-pill is-active">
+                          <i aria-hidden="true" /> Confirmed
+                        </span>
+                      )
                     ) : (
                       <span className="sc-status-pill is-draft">
                         <i aria-hidden="true" /> Not confirmed
                       </span>
                     )}
                   </td>
+
+                  {hasCert && (
+                    <td style={{ textAlign: 'right' }}>
+                      {person.confirmedAt ? (
+                        <button
+                          className="btn btn-secondary btn-sm"
+                          type="button"
+                          disabled={downloading !== null}
+                          onClick={() => void downloadCertificate(person)}
+                        >
+                          {downloading === person.membershipId ? 'Downloading…' : 'Download PDF'}
+                        </button>
+                      ) : (
+                        <span className="help-text">—</span>
+                      )}
+                    </td>
+                  )}
                 </tr>
               );
             })}
           </tbody>
         </table>
+      </div>
+    </div>
+  );
+}
+
+/** Staff manage who is invited to a Selected-Members event (e.g. SPC cadets, NCC, school cohort). */
+function EventInviteesPanel({
+  organizationId,
+  path,
+  cohortLabel,
+  onChanged,
+}: {
+  organizationId: string;
+  path: string;
+  cohortLabel?: string | null | undefined;
+  onChanged: () => void;
+}) {
+  const [members, setMembers] = useState<OrgMember[]>([]);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [query, setQuery] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setError('');
+    void Promise.all([
+      allMemberships<OrgMember>(organizationId, controller.signal),
+      backend<{ items: { membershipId: string }[] }>(
+        `${path}/invitees`,
+        'GET',
+        undefined,
+        controller.signal,
+      ),
+    ])
+      .then(([all, inv]) => {
+        if (controller.signal.aborted) return;
+        setMembers(all.filter((m) => m.status === 'APPROVED'));
+        setSelected(inv.items.map((row) => row.membershipId));
+      })
+      .catch((cause: unknown) => {
+        if (!controller.signal.aborted)
+          setError(cause instanceof Error ? cause.message : 'Could not load invited members.');
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [organizationId, path]);
+
+  async function save() {
+    if (saving) return;
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      await backend(`${path}/invitees`, 'PUT', { membershipIds: selected });
+      setNotice(`Saved ${selected.length} invited ${selected.length === 1 ? 'member' : 'members'}.`);
+      onChanged();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not update invitees.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const normalized = query.trim().toLowerCase();
+  const visible = members.filter((m) => {
+    if (!normalized) return true;
+    const hay = `${m.user?.fullName ?? ''} ${m.membershipNumber ?? ''} ${m.user?.phoneE164 ?? ''}`.toLowerCase();
+    return hay.includes(normalized);
+  });
+
+  if (loading) return <p className="help-text" role="status">Loading selected members…</p>;
+  return (
+    <div className="cu-att-panel">
+      <div className="cu-att-head">
+        <div className="cu-att-intro">
+          <span className="cu-head-icon is-blue" aria-hidden="true">
+            <Icon name="users" size={17} />
+          </span>
+          <div>
+            <strong>Selected Participants{cohortLabel ? ` · ${cohortLabel}` : ''}</strong>
+            <p>
+              Only checked members ({selected.length} selected) can see, enroll in, or check in to this event.
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          className="btn btn-primary btn-sm"
+          disabled={saving}
+          onClick={() => void save()}
+        >
+          {saving ? 'Saving…' : `Save (${selected.length})`}
+        </button>
+      </div>
+      {notice && (
+        <div className="ih-banner is-success" role="status">
+          <Icon name="check" size={16} />
+          <span>{notice}</span>
+        </div>
+      )}
+      {error && (
+        <div className="ih-banner is-error" role="alert">
+          <Icon name="complaints" size={16} />
+          <span>{error}</span>
+        </div>
+      )}
+      <input
+        className="form-input"
+        type="search"
+        placeholder="Search approved members by name, ID, or phone…"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        style={{ marginBottom: '10px' }}
+      />
+      <div
+        style={{
+          maxHeight: '220px',
+          overflowY: 'auto',
+          border: '1px solid var(--border-subtle, #e2e8f0)',
+          borderRadius: '10px',
+          padding: '8px',
+          display: 'grid',
+          gap: '6px',
+        }}
+      >
+        {visible.length === 0 ? (
+          <p className="help-text">No approved members match your search.</p>
+        ) : (
+          visible.map((member) => {
+            const checked = selected.includes(member.id);
+            return (
+              <label
+                key={member.id}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '10px',
+                  padding: '6px 8px',
+                  borderRadius: '8px',
+                  cursor: 'pointer',
+                  background: checked ? 'rgba(99, 102, 241, 0.08)' : 'transparent',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  disabled={saving}
+                  onChange={() =>
+                    setSelected((current) =>
+                      current.includes(member.id)
+                        ? current.filter((id) => id !== member.id)
+                        : [...current, member.id],
+                    )
+                  }
+                />
+                <span style={{ fontWeight: 600 }}>{member.user?.fullName || 'Member'}</span>
+                {member.membershipNumber && (
+                  <code className="sc-code-tag">{member.membershipNumber}</code>
+                )}
+                {member.user?.phoneE164 && (
+                  <small className="help-text" style={{ marginLeft: 'auto' }}>
+                    {member.user.phoneE164}
+                  </small>
+                )}
+              </label>
+            );
+          })
+        )}
       </div>
     </div>
   );
@@ -455,13 +805,48 @@ export function CommunityEvents({
   const [reason, setReason] = useState('');
   const [timezone, setTimezone] = useState('');
   const [earnsCredits, setEarnsCredits] = useState(false);
+  const [enrollmentMode, setEnrollmentMode] = useState<'OPEN' | 'SELECTED_MEMBERS'>('OPEN');
+  const [issuesCertificate, setIssuesCertificate] = useState(false);
+  const [certificateHasMarks, setCertificateHasMarks] = useState(false);
+  const [signatureFile, setSignatureFile] = useState<File | null>(null);
+  const [secondarySignatureFile, setSecondarySignatureFile] = useState<File | null>(null);
+  const [sealFile, setSealFile] = useState<File | null>(null);
+  const [signatureProblem, setSignatureProblem] = useState('');
+  const [previewingId, setPreviewingId] = useState<string | null>(null);
+  const [orgMembers, setOrgMembers] = useState<OrgMember[]>([]);
+  const [membersLoading, setMembersLoading] = useState(false);
+  const [memberQuery, setMemberQuery] = useState('');
+  const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>([]);
   const [attendanceId, setAttendanceId] = useState<string | null>(null);
+  const [inviteesId, setInviteesId] = useState<string | null>(null);
   const [qrId, setQrId] = useState<string | null>(null);
+  const [uploadingSigId, setUploadingSigId] = useState<string | null>(null);
   const [photo, setPhoto] = useState<File | null>(null);
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
   const [photoProblem, setPhotoProblem] = useState('');
   const [eventFilter, setEventFilter] = useState<'ALL' | 'UPCOMING' | 'LIVE' | 'PAST' | 'CANCELLED'>('ALL');
   const photoInput = useRef<HTMLInputElement>(null);
+  const signatureInput = useRef<HTMLInputElement>(null);
+  const secondarySignatureInput = useRef<HTMLInputElement>(null);
+  const sealInput = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!composerOpen || enrollmentMode !== 'SELECTED_MEMBERS' || orgMembers.length > 0) return;
+    const controller = new AbortController();
+    setMembersLoading(true);
+    void allMemberships<OrgMember>(organizationId, controller.signal)
+      .then((all) => {
+        if (!controller.signal.aborted)
+          setOrgMembers(all.filter((m) => m.status === 'APPROVED'));
+      })
+      .catch(() => {
+        /* Handled gracefully if members fail to load. */
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setMembersLoading(false);
+      });
+    return () => controller.abort();
+  }, [composerOpen, enrollmentMode, organizationId, orgMembers.length]);
 
   useEffect(() => setTimezone(Intl.DateTimeFormat().resolvedOptions().timeZone), []);
   useEffect(() => {
@@ -568,6 +953,37 @@ export function CommunityEvents({
               checkInRadiusMeters: Number(fields.radius),
             }
           : {}),
+        enrollmentMode,
+        ...(enrollmentMode === 'SELECTED_MEMBERS' && fields.cohortLabel.trim()
+          ? { cohortLabel: fields.cohortLabel.trim() }
+          : {}),
+        ...(enrollmentMode === 'SELECTED_MEMBERS' && selectedMemberIds.length > 0
+          ? { invitedMembershipIds: selectedMemberIds }
+          : {}),
+        issuesCertificate,
+        ...(issuesCertificate
+          ? {
+              certificateHasMarks,
+              ...(fields.certificateSignatoryName.trim()
+                ? { certificateSignatoryName: fields.certificateSignatoryName.trim() }
+                : {}),
+              ...(fields.certificateSignatoryTitle.trim()
+                ? { certificateSignatoryTitle: fields.certificateSignatoryTitle.trim() }
+                : {}),
+              ...(fields.certificateSecondarySignatoryName.trim()
+                ? {
+                    certificateSecondarySignatoryName:
+                      fields.certificateSecondarySignatoryName.trim(),
+                  }
+                : {}),
+              ...(fields.certificateSecondarySignatoryTitle.trim()
+                ? {
+                    certificateSecondarySignatoryTitle:
+                      fields.certificateSecondarySignatoryTitle.trim(),
+                  }
+                : {}),
+            }
+          : {}),
       };
       if (
         earnsCredits &&
@@ -589,17 +1005,46 @@ export function CommunityEvents({
       if (photo) {
         const form = new FormData();
         form.set('id', id);
-        for (const [name, value] of Object.entries(values)) form.set(name, String(value));
+        for (const [name, value] of Object.entries(values)) {
+          form.set(name, Array.isArray(value) ? JSON.stringify(value) : String(value));
+        }
         form.set('file', photo);
         await backendFormData(path, form);
       } else {
         await backend(path, 'POST', { id, ...values });
       }
+      if (issuesCertificate && signatureFile) {
+        const sigForm = new FormData();
+        sigForm.set('file', signatureFile);
+        await backendFormData(`${path}/${id}/certificate-signature`, sigForm, 'PUT');
+      }
+      if (issuesCertificate && secondarySignatureFile) {
+        const secForm = new FormData();
+        secForm.set('file', secondarySignatureFile);
+        await backendFormData(`${path}/${id}/certificate-secondary-signature`, secForm, 'PUT');
+      }
+      if (issuesCertificate && sealFile) {
+        const sealForm = new FormData();
+        sealForm.set('file', sealFile);
+        await backendFormData(`${path}/${id}/certificate-seal`, sealForm, 'PUT');
+      }
       setFields(emptyEvent);
       setEarnsCredits(false);
+      setEnrollmentMode('OPEN');
+      setIssuesCertificate(false);
+      setCertificateHasMarks(false);
+      setSignatureFile(null);
+      setSecondarySignatureFile(null);
+      setSealFile(null);
+      setSignatureProblem('');
+      setSelectedMemberIds([]);
+      setMemberQuery('');
       setPhoto(null);
       setPhotoProblem('');
       if (photoInput.current) photoInput.current.value = '';
+      if (signatureInput.current) signatureInput.current.value = '';
+      if (secondarySignatureInput.current) secondarySignatureInput.current.value = '';
+      if (sealInput.current) sealInput.current.value = '';
       setPublishAttempt(null);
       // The QR code is the first thing the organiser needs once the event exists.
       if (earnsCredits) setQrId(id);
@@ -607,9 +1052,77 @@ export function CommunityEvents({
       setNotice(
         earnsCredits
           ? 'Event published. Show its check-in QR code at the venue. Members earn credits once you approve their attendance.'
-          : 'Event published. Members can now sign up.',
+          : issuesCertificate
+            ? 'Event published with Certificate of Participation enabled.'
+            : 'Event published. Members can now sign up.',
       );
     });
+  }
+
+  async function uploadCertificateAsset(
+    eventId: string,
+    kind: 'certificate-signature' | 'certificate-secondary-signature' | 'certificate-seal',
+    file: File,
+    label: string,
+  ) {
+    if (!PHOTO_TYPES.includes(file.type)) {
+      setActionError(`${label} must be a PNG, JPEG, or WebP image.`);
+      return;
+    }
+    if (file.size > PHOTO_MAX_BYTES) {
+      setActionError(`${label} must be 5 MB or smaller.`);
+      return;
+    }
+    setUploadingSigId(`${eventId}:${kind}`);
+    setActionError('');
+    setNotice('');
+    try {
+      const form = new FormData();
+      form.set('file', file);
+      await backendFormData(`${path}/${eventId}/${kind}`, form, 'PUT');
+      setNotice(`${label} uploaded.`);
+      reload();
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : `Could not upload ${label.toLowerCase()}.`);
+    } finally {
+      setUploadingSigId(null);
+    }
+  }
+
+  async function previewSampleCertificate(eventId: string) {
+    if (previewingId) return;
+    setPreviewingId(eventId);
+    setActionError('');
+    try {
+      const response = await fetch(`/api/backend${path}/${eventId}/certificate-preview`, {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (!response.ok) {
+        const err = await response.json().catch(() => ({}));
+        throw new Error(
+          typeof err.message === 'string' ? err.message : 'Could not preview sample certificate.',
+        );
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const tab = window.open(url, '_blank', 'noopener,noreferrer');
+      if (!tab) {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'sample-certificate.pdf';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      }
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (error) {
+      setActionError(
+        error instanceof Error ? error.message : 'Could not generate sample certificate preview.',
+      );
+    } finally {
+      setPreviewingId(null);
+    }
   }
 
   const now = Date.now();
@@ -819,6 +1332,19 @@ export function CommunityEvents({
                     </div>
 
                     <div className="cu-event-badges">
+                      {event.enrollment_mode === 'SELECTED_MEMBERS' && (
+                        <span className="sc-spec-chip">
+                          <Icon name="users" size={12} />{' '}
+                          {event.cohort_label || 'Selected members'}
+                        </span>
+                      )}
+                      {event.issues_certificate && (
+                        <span className="sc-spec-chip is-open">
+                          <Icon name="check" size={12} /> Certificate
+                          {event.certificate_has_marks ? ' · Marks' : ''}
+                          {event.has_certificate_signature ? ' · Signed' : ''}
+                        </span>
+                      )}
                       {event.earns_credits && (
                         <span className="sc-spec-chip is-skill">
                           <Icon name="clock" size={12} /> Earns credits
@@ -833,20 +1359,25 @@ export function CommunityEvents({
                   <p className="cu-post-copy">{event.description}</p>
 
                   <div className="cu-event-stats-strip">
+                    {event.enrollment_mode === 'SELECTED_MEMBERS' && (
+                      <span className="sc-spec-chip">
+                        {event.invited_count ?? 0} invited
+                      </span>
+                    )}
                     <span className="sc-spec-chip">
                       <Icon name="users" size={13} />
                       {event.attendees}
                       {event.capacity !== null ? ` / ${event.capacity}` : ''} signed up
                     </span>
                     {event.earns_credits && (
-                      <>
-                        <span className="sc-spec-chip">
-                          {event.checked_in_attendees ?? 0} checked in
-                        </span>
-                        <span className="sc-spec-chip is-open">
-                          {event.confirmed_attendees} approved
-                        </span>
-                      </>
+                      <span className="sc-spec-chip">
+                        {event.checked_in_attendees ?? 0} checked in
+                      </span>
+                    )}
+                    {(event.earns_credits || event.issues_certificate) && (
+                      <span className="sc-spec-chip is-open">
+                        {event.confirmed_attendees} approved
+                      </span>
                     )}
                   </div>
 
@@ -859,6 +1390,17 @@ export function CommunityEvents({
                   {qrId === event.id && (
                     <div className="cu-event-expand">
                       <EventCheckInQr path={`${path}/${event.id}`} title={event.title} />
+                    </div>
+                  )}
+
+                  {inviteesId === event.id && (
+                    <div className="cu-event-expand">
+                      <EventInviteesPanel
+                        organizationId={organizationId}
+                        path={`${path}/${event.id}`}
+                        cohortLabel={event.cohort_label}
+                        onChanged={reload}
+                      />
                     </div>
                   )}
 
@@ -935,19 +1477,149 @@ export function CommunityEvents({
                           </button>
                         )}
 
-                      {event.earns_credits && Date.parse(event.ends_at) <= Date.now() && (
+                      {(event.earns_credits || event.issues_certificate) &&
+                        Date.parse(event.ends_at) <= Date.now() && (
+                          <button
+                            type="button"
+                            className={`btn btn-sm ${attendanceId === event.id ? 'btn-secondary' : 'btn-primary'}`}
+                            disabled={busy}
+                            onClick={() =>
+                              setAttendanceId(attendanceId === event.id ? null : event.id)
+                            }
+                          >
+                            {attendanceId === event.id
+                              ? 'Close attendance'
+                              : event.issues_certificate
+                                ? 'Attendance & certificates'
+                                : 'Review & approve attendance'}
+                          </button>
+                        )}
+
+                      {event.enrollment_mode === 'SELECTED_MEMBERS' && (
                         <button
                           type="button"
-                          className={`btn btn-sm ${attendanceId === event.id ? 'btn-secondary' : 'btn-primary'}`}
+                          className="btn btn-secondary btn-sm"
                           disabled={busy}
                           onClick={() =>
-                            setAttendanceId(attendanceId === event.id ? null : event.id)
+                            setInviteesId(inviteesId === event.id ? null : event.id)
                           }
                         >
-                          {attendanceId === event.id
-                            ? 'Close attendance'
-                            : 'Review & approve attendance'}
+                          {inviteesId === event.id ? 'Close invitees' : 'Manage invitees'}
                         </button>
+                      )}
+
+                      {event.issues_certificate && (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            disabled={busy || previewingId !== null}
+                            onClick={() => void previewSampleCertificate(event.id)}
+                          >
+                            {previewingId === event.id
+                              ? 'Generating preview…'
+                              : 'Preview sample PDF'}
+                          </button>
+
+                          <label
+                            className="btn btn-secondary btn-sm"
+                            style={{
+                              cursor:
+                                uploadingSigId === `${event.id}:certificate-signature`
+                                  ? 'wait'
+                                  : 'pointer',
+                            }}
+                          >
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp"
+                              style={{ display: 'none' }}
+                              disabled={busy || uploadingSigId !== null}
+                              onChange={(change) => {
+                                const file = change.currentTarget.files?.[0];
+                                change.currentTarget.value = '';
+                                if (file)
+                                  void uploadCertificateAsset(
+                                    event.id,
+                                    'certificate-signature',
+                                    file,
+                                    'Primary signature',
+                                  );
+                              }}
+                            />
+                            {uploadingSigId === `${event.id}:certificate-signature`
+                              ? 'Uploading…'
+                              : event.has_certificate_signature
+                                ? 'Replace signature'
+                                : 'Upload signature'}
+                          </label>
+
+                          <label
+                            className="btn btn-secondary btn-sm"
+                            style={{
+                              cursor:
+                                uploadingSigId === `${event.id}:certificate-secondary-signature`
+                                  ? 'wait'
+                                  : 'pointer',
+                            }}
+                          >
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp"
+                              style={{ display: 'none' }}
+                              disabled={busy || uploadingSigId !== null}
+                              onChange={(change) => {
+                                const file = change.currentTarget.files?.[0];
+                                change.currentTarget.value = '';
+                                if (file)
+                                  void uploadCertificateAsset(
+                                    event.id,
+                                    'certificate-secondary-signature',
+                                    file,
+                                    'Second signature',
+                                  );
+                              }}
+                            />
+                            {uploadingSigId === `${event.id}:certificate-secondary-signature`
+                              ? 'Uploading…'
+                              : event.has_secondary_signature
+                                ? 'Replace 2nd sign'
+                                : '2nd signature'}
+                          </label>
+
+                          <label
+                            className="btn btn-secondary btn-sm"
+                            style={{
+                              cursor:
+                                uploadingSigId === `${event.id}:certificate-seal`
+                                  ? 'wait'
+                                  : 'pointer',
+                            }}
+                          >
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp"
+                              style={{ display: 'none' }}
+                              disabled={busy || uploadingSigId !== null}
+                              onChange={(change) => {
+                                const file = change.currentTarget.files?.[0];
+                                change.currentTarget.value = '';
+                                if (file)
+                                  void uploadCertificateAsset(
+                                    event.id,
+                                    'certificate-seal',
+                                    file,
+                                    'Official seal',
+                                  );
+                              }}
+                            />
+                            {uploadingSigId === `${event.id}:certificate-seal`
+                              ? 'Uploading…'
+                              : event.has_certificate_seal
+                                ? 'Replace seal'
+                                : 'Upload seal'}
+                          </label>
+                        </>
                       )}
 
                       {Date.parse(event.ends_at) > Date.now() && (
@@ -1167,6 +1839,288 @@ export function CommunityEvents({
                   </div>
                 )}
               </div>
+
+              <label className="cu-credit-toggle">
+                <input
+                  type="checkbox"
+                  checked={enrollmentMode === 'SELECTED_MEMBERS'}
+                  disabled={busy}
+                  onChange={(event) =>
+                    setEnrollmentMode(event.target.checked ? 'SELECTED_MEMBERS' : 'OPEN')
+                  }
+                />
+                <div>
+                  <strong>Selected members only (invite-only cohort)</strong>
+                  <small>
+                    Restrict visibility and enrollment to chosen members (e.g. SPC Cadets, NCC unit, or school students).
+                  </small>
+                </div>
+              </label>
+
+              {enrollmentMode === 'SELECTED_MEMBERS' && (
+                <fieldset className="cu-location-fieldset">
+                  <legend>Selected Cohort &amp; Invitees</legend>
+                  <label className="community-event-field">
+                    <span>Cohort / group label (optional)</span>
+                    <input
+                      className="form-input"
+                      type="text"
+                      maxLength={120}
+                      placeholder="e.g. SPC Cadets · GHSS Kottakkal"
+                      value={fields.cohortLabel}
+                      disabled={busy}
+                      onChange={(event) =>
+                        setFields({ ...fields, cohortLabel: event.target.value })
+                      }
+                    />
+                  </label>
+                  <div className="community-event-field" style={{ marginTop: '10px' }}>
+                    <span>
+                      Select participants ({selectedMemberIds.length} selected — you can also update this later)
+                    </span>
+                    <input
+                      className="form-input"
+                      type="search"
+                      placeholder="Search approved members by name, ID, or phone…"
+                      value={memberQuery}
+                      disabled={busy}
+                      onChange={(event) => setMemberQuery(event.target.value)}
+                    />
+                    <div
+                      style={{
+                        maxHeight: '160px',
+                        overflowY: 'auto',
+                        border: '1px solid var(--border-subtle, #e2e8f0)',
+                        borderRadius: '10px',
+                        padding: '6px',
+                        marginTop: '6px',
+                        display: 'grid',
+                        gap: '4px',
+                      }}
+                    >
+                      {membersLoading ? (
+                        <p className="help-text">Loading approved members…</p>
+                      ) : (
+                        orgMembers
+                          .filter((m) => {
+                            const q = memberQuery.trim().toLowerCase();
+                            if (!q) return true;
+                            return `${m.user?.fullName ?? ''} ${m.membershipNumber ?? ''} ${m.user?.phoneE164 ?? ''}`
+                              .toLowerCase()
+                              .includes(q);
+                          })
+                          .map((member) => {
+                            const checked = selectedMemberIds.includes(member.id);
+                            return (
+                              <label
+                                key={member.id}
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: '8px',
+                                  padding: '4px 6px',
+                                  borderRadius: '6px',
+                                  cursor: 'pointer',
+                                  background: checked ? 'rgba(99, 102, 241, 0.08)' : 'transparent',
+                                }}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  disabled={busy}
+                                  onChange={() =>
+                                    setSelectedMemberIds((current) =>
+                                      current.includes(member.id)
+                                        ? current.filter((id) => id !== member.id)
+                                        : [...current, member.id],
+                                    )
+                                  }
+                                />
+                                <span>{member.user?.fullName || 'Member'}</span>
+                                {member.membershipNumber && (
+                                  <code className="sc-code-tag">{member.membershipNumber}</code>
+                                )}
+                              </label>
+                            );
+                          })
+                      )}
+                    </div>
+                  </div>
+                </fieldset>
+              )}
+
+              <label className="cu-credit-toggle">
+                <input
+                  type="checkbox"
+                  checked={issuesCertificate}
+                  disabled={busy}
+                  onChange={(event) => setIssuesCertificate(event.target.checked)}
+                />
+                <div>
+                  <strong>Issue Certificate of Participation (PDF)</strong>
+                  <small>
+                    Confirmed attendees can download an official Kottakkal Time Bank certificate with optional signatory signature and marks/grade.
+                  </small>
+                </div>
+              </label>
+
+              {issuesCertificate && (
+                <fieldset className="cu-location-fieldset">
+                  <legend>Certificate Settings</legend>
+                  <label className="cu-credit-toggle" style={{ marginBottom: '10px' }}>
+                    <input
+                      type="checkbox"
+                      checked={certificateHasMarks}
+                      disabled={busy}
+                      onChange={(event) => setCertificateHasMarks(event.target.checked)}
+                    />
+                    <div>
+                      <strong>Include optional Marks / Grade field</strong>
+                      <small>
+                        Allows staff to record a score or grade (e.g. A+, 95/100) per participant on the certificate.
+                      </small>
+                    </div>
+                  </label>
+                  <div className="cu-form-grid-2">
+                    <label className="community-event-field">
+                      <span>Signatory name (optional)</span>
+                      <input
+                        className="form-input"
+                        type="text"
+                        maxLength={120}
+                        placeholder="e.g. Municipal Secretary"
+                        value={fields.certificateSignatoryName}
+                        disabled={busy}
+                        onChange={(event) =>
+                          setFields({ ...fields, certificateSignatoryName: event.target.value })
+                        }
+                      />
+                    </label>
+                    <label className="community-event-field">
+                      <span>Signatory title (optional)</span>
+                      <input
+                        className="form-input"
+                        type="text"
+                        maxLength={120}
+                        placeholder="e.g. Kottakkal Time Bank"
+                        value={fields.certificateSignatoryTitle}
+                        disabled={busy}
+                        onChange={(event) =>
+                          setFields({ ...fields, certificateSignatoryTitle: event.target.value })
+                        }
+                      />
+                    </label>
+                  </div>
+                  <div className="community-event-field" style={{ marginTop: '10px' }}>
+                    <span>Signatory signature image (optional · PNG / JPG / WebP)</span>
+                    <input
+                      ref={signatureInput}
+                      className="form-input"
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      disabled={busy}
+                      onChange={(change) => {
+                        const selected = change.currentTarget.files?.[0] ?? null;
+                        if (selected && !PHOTO_TYPES.includes(selected.type)) {
+                          setSignatureProblem('Choose a PNG, JPEG or WebP signature image.');
+                          change.currentTarget.value = '';
+                          return;
+                        }
+                        if (selected && selected.size > PHOTO_MAX_BYTES) {
+                          setSignatureProblem('Signature image must be 5 MB or smaller.');
+                          change.currentTarget.value = '';
+                          return;
+                        }
+                        setSignatureProblem('');
+                        setSignatureFile(selected);
+                      }}
+                    />
+                    {signatureProblem && (
+                      <p className="error-message" role="alert">
+                        {signatureProblem}
+                      </p>
+                    )}
+                  </div>
+                  <div className="cu-form-grid-2" style={{ marginTop: '12px' }}>
+                    <label className="community-event-field">
+                      <span>2nd signatory name (optional, left)</span>
+                      <input
+                        className="form-input"
+                        type="text"
+                        maxLength={120}
+                        placeholder="e.g. SPC Officer / School Principal"
+                        value={fields.certificateSecondarySignatoryName}
+                        disabled={busy}
+                        onChange={(event) =>
+                          setFields({
+                            ...fields,
+                            certificateSecondarySignatoryName: event.target.value,
+                          })
+                        }
+                      />
+                    </label>
+                    <label className="community-event-field">
+                      <span>2nd signatory title (optional, left)</span>
+                      <input
+                        className="form-input"
+                        type="text"
+                        maxLength={120}
+                        placeholder="e.g. GHSS Kottakkal"
+                        value={fields.certificateSecondarySignatoryTitle}
+                        disabled={busy}
+                        onChange={(event) =>
+                          setFields({
+                            ...fields,
+                            certificateSecondarySignatoryTitle: event.target.value,
+                          })
+                        }
+                      />
+                    </label>
+                  </div>
+                  <div className="cu-form-grid-2" style={{ marginTop: '10px' }}>
+                    <div className="community-event-field">
+                      <span>2nd signature image (optional · PNG)</span>
+                      <input
+                        ref={secondarySignatureInput}
+                        className="form-input"
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        disabled={busy}
+                        onChange={(change) => {
+                          const selected = change.currentTarget.files?.[0] ?? null;
+                          if (selected && !PHOTO_TYPES.includes(selected.type)) {
+                            setSignatureProblem('Choose a PNG, JPEG or WebP image.');
+                            change.currentTarget.value = '';
+                            return;
+                          }
+                          setSignatureProblem('');
+                          setSecondarySignatureFile(selected);
+                        }}
+                      />
+                    </div>
+                    <div className="community-event-field">
+                      <span>Official seal / stamp (optional · PNG)</span>
+                      <input
+                        ref={sealInput}
+                        className="form-input"
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        disabled={busy}
+                        onChange={(change) => {
+                          const selected = change.currentTarget.files?.[0] ?? null;
+                          if (selected && !PHOTO_TYPES.includes(selected.type)) {
+                            setSignatureProblem('Choose a PNG, JPEG or WebP seal image.');
+                            change.currentTarget.value = '';
+                            return;
+                          }
+                          setSignatureProblem('');
+                          setSealFile(selected);
+                        }}
+                      />
+                    </div>
+                  </div>
+                </fieldset>
+              )}
 
               <label className="cu-credit-toggle">
                 <input

@@ -5,6 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { randomBytes } from 'node:crypto';
 import { DataSource, EntityManager } from 'typeorm';
 import { UserRole } from '@ktb/shared-types';
 import { AuditService } from '../audit/audit.service';
@@ -16,6 +17,7 @@ import {
   LoyaltyPreferenceDto,
   LoyaltyProgramDto,
 } from './dto/loyalty.dto';
+import { renderMilestoneCertificatePdf } from '../reports/certificate-pdf';
 import { renderReport } from '../reports/report-files';
 import { normalizeToE164 } from '../auth/utils/phone.util';
 
@@ -502,30 +504,36 @@ export class LoyaltyService {
   async certificate(org: string, user: string, entry: string) {
     await this.actor(this.db.manager, org, user);
     const [award] = await this.db.query(
-      `SELECT l.details,l.created_at,u.full_name,o.name FROM loyalty_ledger l
-      JOIN users u ON u.id=l.user_id JOIN organizations o ON o.id=l.organization_id
+      `SELECT l.details,l.created_at,l.certificate_code,u.full_name,m.membership_number,o.name
+      FROM loyalty_ledger l
+      JOIN users u ON u.id=l.user_id
+      JOIN organizations o ON o.id=l.organization_id
+      LEFT JOIN organization_memberships m ON m.organization_id=l.organization_id AND m.user_id=l.user_id
       WHERE l.id=$1 AND l.user_id=$2 AND l.organization_id=$3 AND l.tx_type='MILESTONE_EARNED'`,
       [entry, user, org],
     );
     if (!award) throw new NotFoundException('Achievement not found');
-    const file = await renderReport(
-      {
-        title: 'Certificate of volunteer recognition',
-        stem: `loyalty-certificate-${entry}`,
-        details: [
-          ['Community', award.name],
-          ['Volunteer', award.full_name || 'Community volunteer'],
-          ['Achievement', award.details.name],
-          ['Verified hours', Number(award.details.minutes) / 60],
-        ],
-        sections: [],
-        notes: [
-          'Awarded for independently verified volunteering. No beneficiary information is included.',
-        ],
-      },
-      'pdf',
-    );
-    await this.event(this.db.manager, org, user, 'LOYALTY_CERTIFICATE_DOWNLOADED', entry, {});
+    let code: string = award.certificate_code;
+    if (!code) {
+      const issuedYear = new Date(award.created_at).getFullYear();
+      code = `KTB-MLS-${issuedYear}-${randomBytes(3).toString('hex').toUpperCase()}`;
+      await this.db.query('UPDATE loyalty_ledger SET certificate_code=$2 WHERE id=$1', [
+        entry,
+        code,
+      ]);
+    }
+    const file = await renderMilestoneCertificatePdf({
+      certificateCode: code,
+      organizationName: award.name,
+      volunteerName: award.full_name || 'Community Volunteer',
+      membershipNumber: award.membership_number ?? null,
+      achievementName: award.details?.name || 'Volunteer Milestone',
+      verifiedHours: Number(award.details?.minutes ?? 0) / 60,
+      issuedAt: new Date(award.created_at),
+    });
+    await this.event(this.db.manager, org, user, 'LOYALTY_CERTIFICATE_DOWNLOADED', entry, {
+      certificateCode: code,
+    });
     return file;
   }
 

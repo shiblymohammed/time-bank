@@ -5,11 +5,12 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import QRCode from 'qrcode';
 import { DataSource, EntityManager } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
 import { prepareProfilePhoto } from '../identity/profile-photo.service';
+import { buildZipBuffer, renderParticipationCertificatePdf } from '../reports/certificate-pdf';
 import { TimeLedgerService } from '../time-ledger/time-ledger.service';
 import { CommunityService } from './community.service';
 
@@ -28,6 +29,24 @@ export interface NewCommunityEvent {
   longitude?: number;
   /** How close a member must be to check in. */
   checkInRadiusMeters?: number;
+  /** OPEN for all community members, or SELECTED_MEMBERS for cohorts like SPC/NCC/schools. */
+  enrollmentMode?: 'OPEN' | 'SELECTED_MEMBERS';
+  /** Optional cohort label shown on event card and certificate (e.g. "SPC Cadets"). */
+  cohortLabel?: string;
+  /** Initial membership IDs allowed to join when enrollmentMode is SELECTED_MEMBERS. */
+  invitedMembershipIds?: string[];
+  /** Whether confirmed attendees receive a downloadable Certificate of Participation. */
+  issuesCertificate?: boolean;
+  /** Whether staff can record an optional mark/grade on the certificate. */
+  certificateHasMarks?: boolean;
+  /** Name printed below the primary (right) signature line on the certificate. */
+  certificateSignatoryName?: string;
+  /** Title/role printed below the primary signatory name on the certificate. */
+  certificateSignatoryTitle?: string;
+  /** Optional second signatory name (left side, e.g. SPC/NCC Officer or School Principal). */
+  certificateSecondarySignatoryName?: string;
+  /** Optional second signatory title/role (left side). */
+  certificateSecondarySignatoryTitle?: string;
 }
 
 export interface EventCheckIn {
@@ -122,6 +141,13 @@ export class CommunityParticipationService {
       `SELECT e.id,e.title,e.description,e.venue,e.starts_at,e.ends_at,e.capacity,e.cancelled_at,
         e.cancellation_reason,(e.starts_at>now() AND e.cancelled_at IS NULL) AS can_join,
         e.earns_credits,e.location_lat AS latitude,e.location_lng AS longitude,
+        e.enrollment_mode,e.cohort_label,e.issues_certificate,e.certificate_has_marks,
+        e.certificate_signatory_name,e.certificate_signatory_title,
+        e.certificate_secondary_signatory_name,e.certificate_secondary_signatory_title,
+        (e.certificate_signature_png IS NOT NULL) AS has_certificate_signature,
+        (e.certificate_secondary_signature_png IS NOT NULL) AS has_secondary_signature,
+        (e.certificate_seal_png IS NOT NULL) AS has_certificate_seal,
+        (SELECT count(*)::int FROM community_event_invitees i WHERE i.event_id=e.id) AS invited_count,
         (SELECT p.version FROM community_event_photos p WHERE p.event_id=e.id) AS photo_version,
         e.checkin_radius_m AS checkin_radius_meters,
         CASE WHEN e.cancelled_at IS NOT NULL THEN 'CANCELLED'
@@ -138,6 +164,9 @@ export class CommunityParticipationService {
           WHERE a.event_id=e.id AND a.confirmed_at IS NOT NULL) AS confirmed_attendees,
         mine.attended_minutes AS my_attended_minutes,
         mine.confirmed_at AS my_confirmed_at,
+        mine.certificate_mark AS my_certificate_mark,
+        mine.certificate_code AS my_certificate_code,
+        (e.issues_certificate AND mine.confirmed_at IS NOT NULL) AS can_download_certificate,
         earned.amount AS my_credits_earned,
         earned.held AS my_credits_held
        FROM community_events e
@@ -150,6 +179,12 @@ export class CommunityParticipationService {
        WHERE e.organization_id=$1
          AND ($3::text<>'upcoming' OR (e.cancelled_at IS NULL AND e.ends_at>now()))
          AND ($3::text<>'mine' OR EXISTS(SELECT 1 FROM community_event_attendance a WHERE a.event_id=e.id AND a.membership_id=$2))
+         AND (
+           $3::text='staff'
+           OR e.enrollment_mode='OPEN'
+           OR EXISTS(SELECT 1 FROM community_event_invitees i WHERE i.event_id=e.id AND i.membership_id=$2)
+           OR EXISTS(SELECT 1 FROM community_event_attendance a WHERE a.event_id=e.id AND a.membership_id=$2)
+         )
        ORDER BY CASE WHEN $3::text='upcoming' THEN e.starts_at END,
          CASE WHEN $3::text<>'upcoming' THEN e.starts_at END DESC,e.id LIMIT 21 OFFSET $4`,
       [org, actor.membershipId === 'super-admin-bypass' ? null : actor.membershipId, view, offset, user],
@@ -188,6 +223,22 @@ export class CommunityParticipationService {
     if (earns && !hasLocation)
       throw new BadRequestException('Add the event location so members can check in');
     const radius = dto.checkInRadiusMeters ?? 200;
+    const enrollmentMode = dto.enrollmentMode === 'SELECTED_MEMBERS' ? 'SELECTED_MEMBERS' : 'OPEN';
+    const cohortLabel = dto.cohortLabel?.trim() || null;
+    const issuesCertificate = dto.issuesCertificate === true;
+    const certificateHasMarks = issuesCertificate && dto.certificateHasMarks === true;
+    const signatoryName = issuesCertificate ? dto.certificateSignatoryName?.trim() || null : null;
+    const signatoryTitle = issuesCertificate ? dto.certificateSignatoryTitle?.trim() || null : null;
+    const secondarySignatoryName = issuesCertificate
+      ? dto.certificateSecondarySignatoryName?.trim() || null
+      : null;
+    const secondarySignatoryTitle = issuesCertificate
+      ? dto.certificateSecondarySignatoryTitle?.trim() || null
+      : null;
+    const invitedIds =
+      enrollmentMode === 'SELECTED_MEMBERS'
+        ? Array.from(new Set((dto.invitedMembershipIds ?? []).filter(Boolean)))
+        : [];
     const values = [
       dto.id,
       org,
@@ -206,11 +257,27 @@ export class CommunityParticipationService {
     return this.db.transaction(async (manager) => {
       const [created] = await manager.query(
         `INSERT INTO community_events(id,organization_id,organizer_id,title,description,venue,starts_at,ends_at,capacity,
-           earns_credits,location_lat,location_lng,checkin_radius_m,published_by_user_id)
+           earns_credits,location_lat,location_lng,checkin_radius_m,published_by_user_id,
+           enrollment_mode,cohort_label,issues_certificate,certificate_has_marks,
+           certificate_signatory_name,certificate_signatory_title,
+           certificate_secondary_signatory_name,certificate_secondary_signatory_title)
          SELECT $1::uuid,$2::uuid,$3::uuid,$4,$5,$6,$7::timestamptz,$8::timestamptz,$9::integer,$10::boolean,
-           $11::double precision,$12::double precision,$13::integer,$14::uuid WHERE $7::timestamptz>now()
+           $11::double precision,$12::double precision,$13::integer,$14::uuid,
+           $15::varchar,$16::varchar,$17::boolean,$18::boolean,$19::varchar,$20::varchar,$21::varchar,$22::varchar
+         WHERE $7::timestamptz>now()
          ON CONFLICT (id) DO NOTHING RETURNING id`,
-        [...values, user],
+        [
+          ...values,
+          user,
+          enrollmentMode,
+          cohortLabel,
+          issuesCertificate,
+          certificateHasMarks,
+          signatoryName,
+          signatoryTitle,
+          secondarySignatoryName,
+          secondarySignatoryTitle,
+        ],
       );
       if (!created) {
         // A retried publish must carry the same details and the same image (or none).
@@ -235,6 +302,16 @@ export class CommunityParticipationService {
           'INSERT INTO community_event_photos(event_id,jpeg,sha256) VALUES($1,$2,$3)',
           [created.id, photo, photoHash],
         );
+      if (invitedIds.length > 0) {
+        await manager.query(
+          `INSERT INTO community_event_invitees(organization_id,event_id,membership_id,invited_by)
+           SELECT $1::uuid,$2::uuid,m.id,$3::uuid
+           FROM organization_memberships m
+           WHERE m.organization_id=$1::uuid AND m.status='APPROVED' AND m.id = ANY($4::uuid[])
+           ON CONFLICT DO NOTHING`,
+          [org, created.id, user, invitedIds],
+        );
+      }
       await this.audit.logEvent(
         {
           eventType: 'COMMUNITY_EVENT_PUBLISHED',
@@ -246,6 +323,11 @@ export class CommunityParticipationService {
             earnsCredits: earns,
             checkInRadiusMeters: hasLocation ? radius : null,
             hasPhoto: photo !== undefined,
+            enrollmentMode,
+            cohortLabel,
+            issuesCertificate,
+            certificateHasMarks,
+            invitedCount: invitedIds.length,
           },
         },
         manager,
@@ -301,7 +383,7 @@ export class CommunityParticipationService {
     const actor = await this.community.actor(org, user);
     return this.db.transaction(async (manager) => {
       const [event] = await manager.query(
-        'SELECT capacity,cancelled_at,starts_at>clock_timestamp() AS can_join FROM community_events WHERE organization_id=$1 AND id=$2 FOR UPDATE',
+        'SELECT capacity,cancelled_at,enrollment_mode,starts_at>clock_timestamp() AS can_join FROM community_events WHERE organization_id=$1 AND id=$2 FOR UPDATE',
         [org, id],
       );
       if (!event) throw new NotFoundException('Event not found');
@@ -321,6 +403,14 @@ export class CommunityParticipationService {
       }
       if (event.cancelled_at || !event.can_join)
         throw new ConflictException('Sign-ups for this event are closed');
+      if (event.enrollment_mode === 'SELECTED_MEMBERS') {
+        const [invited] = await manager.query(
+          'SELECT 1 FROM community_event_invitees WHERE organization_id=$1 AND event_id=$2 AND membership_id=$3',
+          [org, id, actor.membershipId],
+        );
+        if (!invited)
+          throw new ForbiddenException('This event is open only to selected participants.');
+      }
       const [count] = await manager.query(
         `SELECT count(*)::int AS attendees,coalesce(bool_or(membership_id=$2),false) AS joined
          FROM community_event_attendance WHERE event_id=$1`,
@@ -349,7 +439,7 @@ export class CommunityParticipationService {
     return this.db.transaction(async (manager) => {
       // Locked like sign-up is, so a walk-in and a sign-up cannot both take the last place.
       const [event] = await manager.query(
-        `SELECT earns_credits,cancelled_at,location_lat,location_lng,checkin_radius_m,capacity,checkin_token,
+        `SELECT earns_credits,cancelled_at,enrollment_mode,location_lat,location_lng,checkin_radius_m,capacity,checkin_token,
           now()>=starts_at AS started, now()<ends_at AS running
          FROM community_events WHERE organization_id=$1 AND id=$2 FOR UPDATE`,
         [org, id],
@@ -360,6 +450,14 @@ export class CommunityParticipationService {
       if (event.cancelled_at) throw new ConflictException('This event was cancelled');
       if (!event.started) throw new ConflictException('Check-in opens when the event starts');
       if (!event.running) throw new ConflictException('This event has ended');
+      if (event.enrollment_mode === 'SELECTED_MEMBERS') {
+        const [invited] = await manager.query(
+          'SELECT 1 FROM community_event_invitees WHERE organization_id=$1 AND event_id=$2 AND membership_id=$3',
+          [org, id, actor.membershipId],
+        );
+        if (!invited)
+          throw new ForbiddenException('This event is open only to selected participants.');
+      }
       if (!sameToken(position.code, event.checkin_token))
         throw new ForbiddenException(
           'That QR code is not for this event. Scan the organiser’s code.',
@@ -467,7 +565,10 @@ export class CommunityParticipationService {
     const actor = await this.community.actor(org, user, true);
     this.community.requireStaff(actor.roles);
     const [event] = await this.db.query(
-      `SELECT id,earns_credits,starts_at,ends_at,ends_at<=now() AS ended,
+      `SELECT id,earns_credits,issues_certificate,certificate_has_marks,enrollment_mode,cohort_label,
+        certificate_signatory_name,certificate_signatory_title,
+        (certificate_signature_png IS NOT NULL) AS has_signature,
+        starts_at,ends_at,ends_at<=now() AS ended,
         cancelled_at IS NOT NULL AS cancelled,location_lat IS NOT NULL AS has_location,checkin_radius_m
        FROM community_events WHERE organization_id=$1 AND id=$2`,
       [org, id],
@@ -478,6 +579,7 @@ export class CommunityParticipationService {
         COALESCE(NULLIF(u.full_name,''),'Member') AS name, a.joined_at AS "joinedAt",
         a.checked_in_at AS "checkedInAt", a.checkin_distance_m AS "checkInDistanceMeters",
         a.attended_minutes AS "attendedMinutes", a.confirmed_at AS "confirmedAt",
+        a.certificate_mark AS "certificateMark", a.certificate_code AS "certificateCode",
         l.amount AS "creditsEarned", l.held AS "creditsHeld"
        FROM community_event_attendance a
        JOIN organization_memberships m ON m.organization_id=a.organization_id AND m.id=a.membership_id
@@ -493,6 +595,13 @@ export class CommunityParticipationService {
       ends = new Date(event.ends_at);
     return {
       earnsCredits: event.earns_credits,
+      issuesCertificate: event.issues_certificate,
+      certificateHasMarks: event.certificate_has_marks,
+      enrollmentMode: event.enrollment_mode,
+      cohortLabel: event.cohort_label,
+      hasSignature: event.has_signature,
+      signatoryName: event.certificate_signatory_name,
+      signatoryTitle: event.certificate_signatory_title,
       ended: event.ended,
       cancelled: event.cancelled,
       usesCheckIn: event.has_location,
@@ -529,14 +638,15 @@ export class CommunityParticipationService {
     id: string,
     membershipId: string,
     minutes: number,
+    mark?: string,
   ) {
     const actor = await this.community.actor(org, user, true);
     this.community.requireStaff(actor.roles);
     if (membershipId === actor.membershipId)
       throw new ForbiddenException('Another staff member must confirm your own attendance');
     return this.db.transaction(async (manager) => {
-      const event = await this.lockEndedCreditEvent(manager, org, id);
-      return this.confirmOne(manager, org, user, id, event, membershipId, minutes);
+      const event = await this.lockEndedConfirmableEvent(manager, org, id);
+      return this.confirmOne(manager, org, user, id, event, membershipId, minutes, mark);
     });
   }
 
@@ -550,7 +660,7 @@ export class CommunityParticipationService {
     if (capMinutes !== undefined && (!Number.isInteger(capMinutes) || capMinutes < 1))
       throw new BadRequestException('Enter a whole number of minutes');
     return this.db.transaction(async (manager) => {
-      const event = await this.lockEndedCreditEvent(manager, org, id);
+      const event = await this.lockEndedConfirmableEvent(manager, org, id);
       if (event.location_lat == null)
         throw new ConflictException('Approve attendees one by one for events without check-in');
       const pending = await manager.query(
@@ -581,22 +691,26 @@ export class CommunityParticipationService {
     });
   }
 
-  private async lockEndedCreditEvent(
+  private async lockEndedConfirmableEvent(
     manager: EntityManager,
     org: string,
     id: string,
   ): Promise<{
+    earns_credits: boolean;
+    issues_certificate: boolean;
+    certificate_has_marks: boolean;
     starts_at: Date;
     ends_at: Date;
     location_lat: number | null;
   }> {
     const [event] = await manager.query(
-      `SELECT earns_credits,cancelled_at,starts_at,ends_at,location_lat,ends_at<=now() AS ended
+      `SELECT earns_credits,issues_certificate,certificate_has_marks,cancelled_at,starts_at,ends_at,location_lat,ends_at<=now() AS ended
        FROM community_events WHERE organization_id=$1 AND id=$2 FOR UPDATE`,
       [org, id],
     );
     if (!event) throw new NotFoundException('Event not found');
-    if (!event.earns_credits) throw new ConflictException('This event does not earn credits');
+    if (!event.earns_credits && !event.issues_certificate)
+      throw new ConflictException('This event does not earn credits or issue certificates');
     if (event.cancelled_at) throw new ConflictException('This event was cancelled');
     if (!event.ended)
       throw new ConflictException('Attendance can be confirmed after the event ends');
@@ -608,12 +722,20 @@ export class CommunityParticipationService {
     org: string,
     user: string,
     id: string,
-    event: { starts_at: Date; ends_at: Date; location_lat: number | null },
+    event: {
+      earns_credits: boolean;
+      issues_certificate: boolean;
+      certificate_has_marks: boolean;
+      starts_at: Date;
+      ends_at: Date;
+      location_lat: number | null;
+    },
     membershipId: string,
     minutes: number,
+    mark?: string,
   ) {
     const [attendance] = await manager.query(
-      `SELECT a.attended_minutes,a.confirmed_at,a.checked_in_at,m.user_id
+      `SELECT a.attended_minutes,a.confirmed_at,a.checked_in_at,a.certificate_code,m.user_id
        FROM community_event_attendance a
        JOIN organization_memberships m ON m.organization_id=a.organization_id AND m.id=a.membership_id
        WHERE a.organization_id=$1 AND a.event_id=$2 AND a.membership_id=$3 FOR UPDATE OF a`,
@@ -622,7 +744,14 @@ export class CommunityParticipationService {
     if (!attendance) throw new NotFoundException('This member did not sign up for the event');
     if (attendance.confirmed_at) {
       if (attendance.attended_minutes === minutes)
-        return { confirmed: true, minutes, replayed: true, creditsEarned: 0, creditsHeld: false };
+        return {
+          confirmed: true,
+          minutes,
+          replayed: true,
+          creditsEarned: 0,
+          creditsHeld: false,
+          certificateCode: attendance.certificate_code ?? null,
+        };
       throw new ConflictException(
         'Attendance is already confirmed. Ask an administrator to correct credits.',
       );
@@ -633,17 +762,26 @@ export class CommunityParticipationService {
     if (!Number.isInteger(minutes) || minutes < 1 || minutes > limit)
       throw new BadRequestException(`Enter between 1 and ${limit} minutes`);
 
+    const cleanedMark = event.certificate_has_marks ? mark?.trim() || null : null;
+    const certCode = event.issues_certificate
+      ? `KTB-EVT-${new Date().getFullYear()}-${randomBytes(3).toString('hex').toUpperCase()}`
+      : null;
+
     await manager.query(
-      `UPDATE community_event_attendance SET attended_minutes=$4, confirmed_at=now(), confirmed_by=$5
+      `UPDATE community_event_attendance
+         SET attended_minutes=$4, confirmed_at=now(), confirmed_by=$5,
+             certificate_mark=$6, certificate_code=$7
        WHERE organization_id=$1 AND event_id=$2 AND membership_id=$3`,
-      [org, id, membershipId, minutes, user],
+      [org, id, membershipId, minutes, user, cleanedMark, certCode],
     );
-    const entry = await this.ledger.postEventEarning(manager, {
-      userId: attendance.user_id,
-      organizationId: org,
-      eventId: id,
-      minutes,
-    });
+    const entry = event.earns_credits
+      ? await this.ledger.postEventEarning(manager, {
+          userId: attendance.user_id,
+          organizationId: org,
+          eventId: id,
+          minutes,
+        })
+      : null;
     await this.audit.logEvent(
       {
         eventType: 'COMMUNITY_EVENT_ATTENDANCE_CONFIRMED',
@@ -657,6 +795,8 @@ export class CommunityParticipationService {
           ledgerEntryId: entry?.id ?? null,
           credits: entry?.amount ?? 0,
           held: entry?.held ?? false,
+          certificateCode: certCode,
+          certificateMark: cleanedMark,
         },
       },
       manager,
@@ -667,6 +807,351 @@ export class CommunityParticipationService {
       replayed: false,
       creditsEarned: entry?.amount ?? 0,
       creditsHeld: entry?.held ?? false,
+      certificateCode: certCode,
+      certificateMark: cleanedMark,
+    };
+  }
+
+  /**
+   * Staff upload or replace a certificate image asset:
+   * - primary signatory signature (right)
+   * - secondary signatory signature (left)
+   * - official stamp / seal (PNG with transparency preserved when uploaded as PNG)
+   */
+  async uploadCertificateAsset(
+    org: string,
+    user: string,
+    id: string,
+    kind: 'primary' | 'secondary' | 'seal',
+    upload?: { buffer: Buffer },
+  ) {
+    const actor = await this.community.actor(org, user, true);
+    this.community.requireStaff(actor.roles);
+    if (!upload?.buffer?.length) throw new BadRequestException('Choose an image to upload');
+    if (upload.buffer.length > 5 * 1024 * 1024)
+      throw new BadRequestException('Image must be 5 MB or smaller');
+    const isPng =
+      upload.buffer.length > 8 &&
+      upload.buffer[0] === 0x89 &&
+      upload.buffer[1] === 0x50 &&
+      upload.buffer[2] === 0x4e &&
+      upload.buffer[3] === 0x47;
+    const stored = isPng ? upload.buffer : await prepareProfilePhoto(upload.buffer, false);
+    const column =
+      kind === 'primary'
+        ? 'certificate_signature_png'
+        : kind === 'secondary'
+          ? 'certificate_secondary_signature_png'
+          : 'certificate_seal_png';
+    const [updated] = await this.db.query(
+      `UPDATE community_events SET ${column}=$3
+       WHERE organization_id=$1 AND id=$2 RETURNING id`,
+      [org, id, stored],
+    );
+    if (!updated) throw new NotFoundException('Event not found');
+    return { ok: true };
+  }
+
+  /** Staff upload or replace the primary signatory signature image printed on event certificates. */
+  async uploadCertificateSignature(
+    org: string,
+    user: string,
+    id: string,
+    upload?: { buffer: Buffer },
+  ) {
+    return this.uploadCertificateAsset(org, user, id, 'primary', upload);
+  }
+
+  /** Staff view selected participants allowed to join a SELECTED_MEMBERS event. */
+  async eventInvitees(org: string, user: string, id: string) {
+    const actor = await this.community.actor(org, user, true);
+    this.community.requireStaff(actor.roles);
+    const [event] = await this.db.query(
+      'SELECT id, enrollment_mode, cohort_label FROM community_events WHERE organization_id=$1 AND id=$2',
+      [org, id],
+    );
+    if (!event) throw new NotFoundException('Event not found');
+    const items = await this.db.query(
+      `SELECT i.membership_id AS "membershipId", m.membership_number AS "membershipNumber",
+        COALESCE(NULLIF(u.full_name,''),'Member') AS name, u.phone_e164 AS phone,
+        i.created_at AS "invitedAt"
+       FROM community_event_invitees i
+       JOIN organization_memberships m ON m.organization_id=i.organization_id AND m.id=i.membership_id
+       JOIN users u ON u.id=m.user_id
+       WHERE i.organization_id=$1 AND i.event_id=$2
+       ORDER BY u.full_name, i.membership_id`,
+      [org, id],
+    );
+    return {
+      enrollmentMode: event.enrollment_mode,
+      cohortLabel: event.cohort_label,
+      items,
+    };
+  }
+
+  /** Staff replace the selected participants list for a SELECTED_MEMBERS event. */
+  async setEventInvitees(org: string, user: string, id: string, membershipIds: string[]) {
+    const actor = await this.community.actor(org, user, true);
+    this.community.requireStaff(actor.roles);
+    const uniqueIds = Array.from(new Set(membershipIds.filter(Boolean)));
+    await this.db.transaction(async (manager) => {
+      const [event] = await manager.query(
+        'SELECT id, enrollment_mode FROM community_events WHERE organization_id=$1 AND id=$2 FOR UPDATE',
+        [org, id],
+      );
+      if (!event) throw new NotFoundException('Event not found');
+      await manager.query(
+        'DELETE FROM community_event_invitees WHERE organization_id=$1 AND event_id=$2',
+        [org, id],
+      );
+      if (uniqueIds.length > 0) {
+        await manager.query(
+          `INSERT INTO community_event_invitees(organization_id,event_id,membership_id,invited_by)
+           SELECT $1::uuid,$2::uuid,m.id,$3::uuid
+           FROM organization_memberships m
+           WHERE m.organization_id=$1::uuid AND m.status='APPROVED' AND m.id = ANY($4::uuid[])
+           ON CONFLICT DO NOTHING`,
+          [org, id, user, uniqueIds],
+        );
+      }
+    });
+    return this.eventInvitees(org, user, id);
+  }
+
+  /** Staff can add or update the optional certificate mark/grade for a confirmed attendee. */
+  async updateAttendeeMark(
+    org: string,
+    user: string,
+    id: string,
+    membershipId: string,
+    mark: string | null,
+  ) {
+    const actor = await this.community.actor(org, user, true);
+    this.community.requireStaff(actor.roles);
+    const [event] = await this.db.query(
+      'SELECT issues_certificate, certificate_has_marks FROM community_events WHERE organization_id=$1 AND id=$2',
+      [org, id],
+    );
+    if (!event) throw new NotFoundException('Event not found');
+    if (!event.issues_certificate || !event.certificate_has_marks)
+      throw new ConflictException('Marks are not enabled for this event certificate');
+    const cleaned = mark?.trim() || null;
+    const [rows] = await this.db.query(
+      `UPDATE community_event_attendance SET certificate_mark=$4
+       WHERE organization_id=$1 AND event_id=$2 AND membership_id=$3 AND confirmed_at IS NOT NULL
+       RETURNING certificate_mark AS "certificateMark"`,
+      [org, id, membershipId, cleaned],
+    );
+    if (!rows?.length) throw new NotFoundException('Confirmed attendee not found');
+    return { certificateMark: rows[0].certificateMark ?? null };
+  }
+
+  /**
+   * Generates a styled Landscape A4 PDF Certificate of Participation for a confirmed attendee.
+   * Members download their own; staff may pass ?membershipId=... to download for any confirmed attendee.
+   */
+  async eventCertificate(org: string, user: string, id: string, requestedMembershipId?: string) {
+    const isStaffLookup = Boolean(requestedMembershipId);
+    const actor = await this.community.actor(org, user, isStaffLookup);
+    if (isStaffLookup) this.community.requireStaff(actor.roles);
+    const targetMembershipId = requestedMembershipId ?? actor.membershipId;
+    if (!targetMembershipId || targetMembershipId === 'super-admin-bypass') {
+      throw new BadRequestException('Specify a participant membershipId to download a certificate');
+    }
+
+    const [row] = await this.db.query(
+      `SELECT e.title, e.venue, e.starts_at, e.cohort_label, e.issues_certificate,
+        e.certificate_has_marks, e.certificate_signatory_name, e.certificate_signatory_title,
+        e.certificate_signature_png, e.certificate_secondary_signatory_name,
+        e.certificate_secondary_signatory_title, e.certificate_secondary_signature_png,
+        e.certificate_seal_png, o.name AS organization_name,
+        a.attended_minutes, a.confirmed_at, a.certificate_mark, a.certificate_code,
+        m.membership_number, COALESCE(NULLIF(u.full_name,''),'Community Participant') AS participant_name
+       FROM community_events e
+       JOIN organizations o ON o.id=e.organization_id
+       JOIN community_event_attendance a ON a.organization_id=e.organization_id AND a.event_id=e.id
+       JOIN organization_memberships m ON m.organization_id=a.organization_id AND m.id=a.membership_id
+       JOIN users u ON u.id=m.user_id
+       WHERE e.organization_id=$1 AND e.id=$2 AND a.membership_id=$3`,
+      [org, id, targetMembershipId],
+    );
+    if (!row) throw new NotFoundException('Event participation record not found');
+    if (!row.issues_certificate)
+      throw new ConflictException('This event does not issue a certificate of participation');
+    if (!row.confirmed_at)
+      throw new ConflictException('Your certificate will be available once staff confirm attendance');
+
+    let code: string = row.certificate_code;
+    if (!code) {
+      code = `KTB-EVT-${new Date().getFullYear()}-${randomBytes(3).toString('hex').toUpperCase()}`;
+      await this.db.query(
+        'UPDATE community_event_attendance SET certificate_code=$4 WHERE organization_id=$1 AND event_id=$2 AND membership_id=$3',
+        [org, id, targetMembershipId, code],
+      );
+    }
+
+    const file = await renderParticipationCertificatePdf({
+      certificateCode: code,
+      organizationName: row.organization_name,
+      participantName: row.participant_name,
+      membershipNumber: row.membership_number,
+      eventTitle: row.title,
+      eventVenue: row.venue,
+      eventDate: new Date(row.starts_at),
+      cohortLabel: row.cohort_label,
+      attendedMinutes: row.attended_minutes,
+      mark: row.certificate_has_marks ? row.certificate_mark : null,
+      signatoryName: row.certificate_signatory_name,
+      signatoryTitle: row.certificate_signatory_title,
+      signatureImage: row.certificate_signature_png as Buffer | null,
+      secondarySignatoryName: row.certificate_secondary_signatory_name,
+      secondarySignatoryTitle: row.certificate_secondary_signatory_title,
+      secondarySignatureImage: row.certificate_secondary_signature_png as Buffer | null,
+      sealImage: row.certificate_seal_png as Buffer | null,
+      issuedAt: new Date(row.confirmed_at),
+    });
+
+    await this.audit.logEvent({
+      eventType: 'COMMUNITY_EVENT_CERTIFICATE_DOWNLOADED',
+      actorId: user,
+      organizationId: org,
+      targetType: 'COMMUNITY_EVENT',
+      targetId: id,
+      payload: { membershipId: targetMembershipId, certificateCode: code },
+    });
+    return file;
+  }
+
+  /** Staff preview the exact certificate layout with sample participant data before or after an event. */
+  async eventCertificatePreview(org: string, user: string, id: string) {
+    const actor = await this.community.actor(org, user, true);
+    this.community.requireStaff(actor.roles);
+    const [row] = await this.db.query(
+      `SELECT e.title, e.venue, e.starts_at, e.ends_at, e.cohort_label, e.issues_certificate,
+        e.certificate_has_marks, e.certificate_signatory_name, e.certificate_signatory_title,
+        e.certificate_signature_png, e.certificate_secondary_signatory_name,
+        e.certificate_secondary_signatory_title, e.certificate_secondary_signature_png,
+        e.certificate_seal_png, o.name AS organization_name
+       FROM community_events e
+       JOIN organizations o ON o.id=e.organization_id
+       WHERE e.organization_id=$1 AND e.id=$2`,
+      [org, id],
+    );
+    if (!row) throw new NotFoundException('Event not found');
+    if (!row.issues_certificate)
+      throw new ConflictException('This event does not issue a certificate of participation');
+    const durationMinutes = Math.max(
+      30,
+      Math.round((new Date(row.ends_at).getTime() - new Date(row.starts_at).getTime()) / 60000),
+    );
+    return renderParticipationCertificatePdf({
+      certificateCode: `KTB-EVT-${new Date().getFullYear()}-SAMPLE`,
+      organizationName: row.organization_name,
+      participantName: 'Sample Participant',
+      membershipNumber: 'KTB-0001',
+      eventTitle: row.title,
+      eventVenue: row.venue,
+      eventDate: new Date(row.starts_at),
+      cohortLabel: row.cohort_label,
+      attendedMinutes: durationMinutes,
+      mark: row.certificate_has_marks ? 'A+ (95/100)' : null,
+      signatoryName: row.certificate_signatory_name,
+      signatoryTitle: row.certificate_signatory_title,
+      signatureImage: row.certificate_signature_png as Buffer | null,
+      secondarySignatoryName: row.certificate_secondary_signatory_name,
+      secondarySignatoryTitle: row.certificate_secondary_signatory_title,
+      secondarySignatureImage: row.certificate_secondary_signature_png as Buffer | null,
+      sealImage: row.certificate_seal_png as Buffer | null,
+      issuedAt: new Date(),
+      isSample: true,
+    });
+  }
+
+  /** Staff bulk-download a ZIP archive of all confirmed attendees' PDF certificates. */
+  async eventCertificatesZip(org: string, user: string, id: string) {
+    const actor = await this.community.actor(org, user, true);
+    this.community.requireStaff(actor.roles);
+    const [event] = await this.db.query(
+      `SELECT e.title, e.venue, e.starts_at, e.cohort_label, e.issues_certificate,
+        e.certificate_has_marks, e.certificate_signatory_name, e.certificate_signatory_title,
+        e.certificate_signature_png, e.certificate_secondary_signatory_name,
+        e.certificate_secondary_signatory_title, e.certificate_secondary_signature_png,
+        e.certificate_seal_png, o.name AS organization_name
+       FROM community_events e
+       JOIN organizations o ON o.id=e.organization_id
+       WHERE e.organization_id=$1 AND e.id=$2`,
+      [org, id],
+    );
+    if (!event) throw new NotFoundException('Event not found');
+    if (!event.issues_certificate)
+      throw new ConflictException('This event does not issue certificates');
+
+    const attendees = await this.db.query(
+      `SELECT a.membership_id, a.attended_minutes, a.confirmed_at, a.certificate_mark,
+        a.certificate_code, m.membership_number,
+        COALESCE(NULLIF(u.full_name,''),'Participant') AS participant_name
+       FROM community_event_attendance a
+       JOIN organization_memberships m ON m.organization_id=a.organization_id AND m.id=a.membership_id
+       JOIN users u ON u.id=m.user_id
+       WHERE a.organization_id=$1 AND a.event_id=$2 AND a.confirmed_at IS NOT NULL
+       ORDER BY u.full_name, a.membership_id`,
+      [org, id],
+    );
+    if (!attendees.length)
+      throw new ConflictException('No confirmed attendees yet to export certificates');
+
+    const entries: { name: string; data: Buffer }[] = [];
+    const usedNames = new Set<string>();
+    for (const row of attendees) {
+      let code: string = row.certificate_code;
+      if (!code) {
+        code = `KTB-EVT-${new Date().getFullYear()}-${randomBytes(3).toString('hex').toUpperCase()}`;
+        await this.db.query(
+          'UPDATE community_event_attendance SET certificate_code=$4 WHERE organization_id=$1 AND event_id=$2 AND membership_id=$3',
+          [org, id, row.membership_id, code],
+        );
+      }
+      const pdf = await renderParticipationCertificatePdf({
+        certificateCode: code,
+        organizationName: event.organization_name,
+        participantName: row.participant_name,
+        membershipNumber: row.membership_number,
+        eventTitle: event.title,
+        eventVenue: event.venue,
+        eventDate: new Date(event.starts_at),
+        cohortLabel: event.cohort_label,
+        attendedMinutes: row.attended_minutes,
+        mark: event.certificate_has_marks ? row.certificate_mark : null,
+        signatoryName: event.certificate_signatory_name,
+        signatoryTitle: event.certificate_signatory_title,
+        signatureImage: event.certificate_signature_png as Buffer | null,
+        secondarySignatoryName: event.certificate_secondary_signatory_name,
+        secondarySignatoryTitle: event.certificate_secondary_signatory_title,
+        secondarySignatureImage: event.certificate_secondary_signature_png as Buffer | null,
+        sealImage: event.certificate_seal_png as Buffer | null,
+        issuedAt: new Date(row.confirmed_at),
+      });
+      const safeName = String(row.participant_name)
+        .replace(/[^A-Za-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 40) || 'participant';
+      let fileName = `${safeName}-${code}.pdf`;
+      let suffix = 2;
+      while (usedNames.has(fileName)) fileName = `${safeName}-${code}-${suffix++}.pdf`;
+      usedNames.add(fileName);
+      entries.push({ name: fileName, data: pdf.bytes });
+    }
+
+    const slug = String(event.title)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 40) || 'event';
+
+    return {
+      contentType: 'application/zip',
+      fileName: `certificates-${slug}.zip`,
+      bytes: buildZipBuffer(entries),
     };
   }
 
