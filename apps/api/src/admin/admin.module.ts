@@ -12,6 +12,11 @@ import { AuditEvent } from '../audit/entities/audit-event.entity';
 import { RestrictionsModule } from '../restrictions/restrictions.module';
 import { AdminService } from './admin.service';
 import { AdminController } from './admin.controller';
+import { WelcomeSlidesService } from './welcome-slides.service';
+import {
+  AdminWelcomeSlidesController,
+  PublicWelcomeSlidesController,
+} from './welcome-slides.controller';
 
 @Module({
   imports: [
@@ -26,8 +31,8 @@ import { AdminController } from './admin.controller';
     ]),
     RestrictionsModule,
   ],
-  controllers: [AdminController],
-  providers: [AdminService],
+  controllers: [AdminController, AdminWelcomeSlidesController, PublicWelcomeSlidesController],
+  providers: [AdminService, WelcomeSlidesService],
   exports: [AdminService],
 })
 export class AdminModule {}

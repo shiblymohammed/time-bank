@@ -16,6 +16,7 @@ import {
 import { CommunityAnnouncements } from '@/components/community/community-announcements';
 import { NeedsAttention, type AttentionDestination } from '@/components/home/needs-attention';
 import { OverviewSection } from '@/components/home/overview';
+import { WelcomeSlidesManager } from '@/components/system/welcome-slides';
 import { SafetyAlerts, useOpenSafetyAlerts } from '@/components/safety/safety-alerts';
 import { Complaints, useOpenComplaints } from '@/components/safety/complaints';
 import { RestrictionCases, useWaitingRestrictions } from '@/components/safety/restriction-cases';
@@ -919,6 +920,8 @@ export default function AdminDashboard(): React.JSX.Element {
             onExpired={expired}
           />
         );
+      case 'welcome-slides':
+        return <WelcomeSlidesManager />;
       case 'organizations':
         return (
           <OrganizationsSection

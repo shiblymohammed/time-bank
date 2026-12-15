@@ -66,6 +66,14 @@ export const PAGES: PageDefinition[] = [
     coordinatorDescription: 'View your municipality and its wards',
   },
   {
+    id: 'welcome-slides',
+    text: 'Get Started Carousel',
+    icon: 'overview',
+    group: 'People & organizations',
+    description: 'Add, reorder, or show/hide PNG slides on the Flutter app Get Started carousel',
+    centralOnly: true,
+  },
+  {
     id: 'memberships',
     text: 'Memberships',
     icon: 'memberships',

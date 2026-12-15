@@ -21,6 +21,7 @@ export type AdminTabId =
   | 'reports'
   | 'loyalty'
   | 'phone-recoveries'
+  | 'welcome-slides'
   | 'audit';
 
 export type WorkspaceId =
@@ -114,7 +115,7 @@ export const WORKSPACES: WorkspaceDefinition[] = [
     coordinatorDescription: 'View your municipality details and manage wards.',
     icon: 'organizations',
     group: 'Governance',
-    tabs: ['organizations', 'audit'],
+    tabs: ['organizations', 'welcome-slides', 'audit'],
   },
 ];
 

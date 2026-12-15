@@ -116,7 +116,8 @@ const allowed = (method: string, resource: string) =>
       (methods === '*' || methods.split(' ').includes(method)) && pattern.test(resource),
   );
 const FILE_DOWNLOADS =
-  /(?:\/reports(?:\/sponsor\/[a-f0-9-]+)?\/download|\/loyalty\/achievements\/[a-f0-9-]+\/certificate|\/loyalty\/shops\/[a-f0-9-]+\/photo|\/catalogue\/global\/[a-f0-9-]+\/photo|\/memberships\/documents\/[a-f0-9-]+\/file|\/memberships\/[a-f0-9-]+\/photo|\/community\/posts\/[a-f0-9-]+\/photo|\/community\/events\/[a-f0-9-]+\/(?:photo|certificate|certificate-preview|certificates-zip)|\/requests\/[a-f0-9-]+\/(?:member-photo|photo|voice-note)|\/instant-help\/[a-f0-9-]+\/(?:photos\/[a-f0-9-]+|voice))$/i;
+  /(?:\/admin\/welcome-slides\/[a-f0-9-]+\/image|\/reports(?:\/sponsor\/[a-f0-9-]+)?\/download|\/loyalty\/achievements\/[a-f0-9-]+\/certificate|\/loyalty\/shops\/[a-f0-9-]+\/photo|\/catalogue\/global\/[a-f0-9-]+\/photo|\/memberships\/documents\/[a-f0-9-]+\/file|\/memberships\/[a-f0-9-]+\/photo|\/community\/posts\/[a-f0-9-]+\/photo|\/community\/events\/[a-f0-9-]+\/(?:photo|certificate|certificate-preview|certificates-zip)|\/requests\/[a-f0-9-]+\/(?:member-photo|photo|voice-note)|\/instant-help\/[a-f0-9-]+\/(?:photos\/[a-f0-9-]+|voice))$/i;
+const WELCOME_SLIDE_IMAGE = /^\/admin\/welcome-slides\/[a-f0-9-]+\/image$/i;
 const POST_PHOTO = new RegExp(`^${ORG}/community/(?:posts|events)/${ID}/photo$`, 'i');
 const SHOP_PHOTO = new RegExp(`^${ORG}/loyalty/shops/${ID}/photo$`, 'i');
 const SERVICE_PHOTO = /^\/catalogue\/global\/[a-f0-9-]+\/photo$/i;
@@ -141,6 +142,11 @@ async function proxy(request: NextRequest, context: Context) {
         upstreamFile(resource + request.nextUrl.search, token),
       );
       const content = file.body as GatewayFile;
+      if (WELCOME_SLIDE_IMAGE.test(resource)) {
+        if (!['image/png', 'image/jpeg'].includes(content.contentType))
+          throw new GatewayError('Unexpected slide image type', 502);
+        return respondFile({ ...content, disposition: 'inline' }, file.renewed);
+      }
       if (
         POST_PHOTO.test(resource) ||
         SHOP_PHOTO.test(resource) ||
